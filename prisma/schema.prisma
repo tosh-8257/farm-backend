@@ -2902,3 +2902,58 @@ model shipment_disputes {
 
   @@index([shipment_id])
 }
+
+/// Lipa na FARM: pay an M-Pesa till, paybill or mobile number from the FARM
+/// balance through a Paystack transfer. `total` (amount + fee) is held in
+/// wallets.locked_balance until the transfer webhook settles or refunds it.
+model lipa_payments {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id           String    @db.Uuid
+  wallet_id         String    @db.Uuid
+  reference         String    @unique @db.VarChar(50)
+  idempotency_key   String    @db.VarChar(120)
+  request_hash      String    @db.VarChar(64)
+  kind              String    @db.VarChar(10)
+  destination       String    @db.VarChar(20)
+  account_reference String?   @db.VarChar(50)
+  recipient_name    String?   @db.VarChar(120)
+  name_verified     Boolean   @default(false)
+  recipient_code    String?   @db.VarChar(64)
+  transfer_code     String?   @db.VarChar(64)
+  amount            Decimal   @db.Decimal(30, 8)
+  fee               Decimal   @db.Decimal(30, 8)
+  total             Decimal   @db.Decimal(30, 8)
+  fee_bps           Int
+  currency          String    @default("KES") @db.VarChar(5)
+  status            String    @default("held") @db.VarChar(20)
+  transaction_id    String?   @db.Uuid
+  failure_reason    String?
+  completed_at      DateTime? @db.Timestamptz(6)
+  refunded_at       DateTime? @db.Timestamptz(6)
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([user_id, idempotency_key])
+  @@index([user_id, created_at(sort: Desc)])
+  @@index([status, created_at])
+}
+
+/// Saved and recent Lipa na FARM payees per user. `account_reference` is ''
+/// for tills and mobile numbers so the unique key stays total.
+model lipa_recipients {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id           String    @db.Uuid
+  kind              String    @db.VarChar(10)
+  destination       String    @db.VarChar(20)
+  account_reference String    @default("") @db.VarChar(50)
+  name              String?   @db.VarChar(120)
+  nickname          String?   @db.VarChar(60)
+  recipient_code    String?   @db.VarChar(64)
+  saved             Boolean   @default(false)
+  use_count         Int       @default(0)
+  last_used_at      DateTime? @db.Timestamptz(6)
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@unique([user_id, kind, destination, account_reference])
+  @@index([user_id, last_used_at(sort: Desc)])
+}

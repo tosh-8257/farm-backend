@@ -32,6 +32,8 @@ import { settleWithdrawal, unlockFunds } from '../wallets/guarded-debit';
 import { QrPaymentsService } from '../qr-payments/qr-payments.service';
 import { NowpaymentsService } from '../nowpayments/nowpayments.service';
 import { BusinessWebCheckoutService } from '../business-ops/business-web-checkout.service';
+import { LipaNaFarmService } from '../lipa-na-farm/lipa-na-farm.service';
+import { isLipaReference } from '../lipa-na-farm/lipa-na-farm.rules';
 
 @Injectable()
 export class WebhookService {
@@ -51,6 +53,7 @@ export class WebhookService {
     @InjectQueue(QUEUES.WEBHOOKS) private readonly webhookQueue: Queue,
     @Optional() private readonly redisService?: RedisService,
     @Optional() private readonly businessCheckout?: BusinessWebCheckoutService,
+    @Optional() private readonly lipaNaFarm?: LipaNaFarmService,
   ) {}
 
   /** Invoice and payment-link checkouts update status after the provider webhook. */
@@ -2858,6 +2861,18 @@ export class WebhookService {
     }
 
     try {
+      // Lipa na FARM payouts (lnf_ references) settle in their own service.
+      if (isLipaReference(reference) && String(event).startsWith('transfer.')) {
+        if (!this.lipaNaFarm) {
+          this.logger.error(
+            `Lipa na FARM webhook ${reference} received but the module is not loaded`,
+          );
+          return;
+        }
+        await this.lipaNaFarm.handleTransferWebhook(event, payload.data);
+        return;
+      }
+
       const qrTransaction = await this.prisma.transactions.findUnique({
         where: { transaction_reference: reference },
       });

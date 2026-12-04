@@ -23,6 +23,7 @@ import { QUEUES } from '../common/constants';
 import { QrPaymentsModule } from '../qr-payments/qr-payments.module';
 import { BusinessOpsModule } from '../business-ops/business-ops.module';
 import { NowpaymentsModule } from '../nowpayments/nowpayments.module';
+import { LipaNaFarmModule } from '../lipa-na-farm/lipa-na-farm.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { NowpaymentsModule } from '../nowpayments/nowpayments.module';
     QrPaymentsModule,
     forwardRef(() => BusinessOpsModule),
     NowpaymentsModule,
+    LipaNaFarmModule,
     ScheduleModule.forRoot(),
     BullModule.registerQueue({
       name: QUEUES.WEBHOOKS,

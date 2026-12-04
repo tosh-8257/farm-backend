@@ -235,9 +235,23 @@ export class PaystackService {
     const requestPayload = { ...payload };
     if (String(payload.currency ?? '').toUpperCase() === 'KES') {
       const recipientType = String(payload.type ?? '').toLowerCase();
-      if (!['kepss', 'mobile_money'].includes(recipientType)) {
+      if (
+        !['kepss', 'mobile_money', 'mobile_money_business'].includes(
+          recipientType,
+        )
+      ) {
         throw new BadRequestException(
-          'Kenyan Paystack recipients must use kepss for bank accounts or mobile_money for M-Pesa.',
+          'Kenyan Paystack recipients must use kepss for bank accounts, mobile_money for M-Pesa numbers or mobile_money_business for M-Pesa tills and paybills.',
+        );
+      }
+      if (
+        recipientType === 'mobile_money_business' &&
+        !['MPTILL', 'MPPAYBILL'].includes(
+          String(payload.bank_code ?? '').toUpperCase(),
+        )
+      ) {
+        throw new BadRequestException(
+          'M-Pesa business recipients need bank_code MPTILL or MPPAYBILL.',
         );
       }
       const rawInput =
@@ -322,6 +336,32 @@ export class PaystackService {
       }
 
       throw new BadRequestException(`Paystack recipient failed: ${apiMessage}`);
+    }
+  }
+
+  /**
+   * Read-only account name lookup (GET /bank/resolve). Paystack documents this
+   * for NGN/GHS; for Kenyan M-Pesa it may be unsupported, so callers treat a
+   * null result as "name not verified" and never block on it.
+   */
+  async resolveAccountName(
+    accountNumber: string,
+    bankCode: string,
+  ): Promise<string | null> {
+    if (!this.secretKey) return null;
+    try {
+      const response = await axios.get(`${this.paystackBaseUrl}/bank/resolve`, {
+        params: { account_number: accountNumber, bank_code: bankCode },
+        headers: { Authorization: `Bearer ${this.secretKey}` },
+        timeout: 8000,
+      });
+      const name = response.data?.data?.account_name;
+      return typeof name === 'string' && name.trim() ? name.trim() : null;
+    } catch (e: any) {
+      this.logger.debug(
+        `Paystack account resolve unavailable for ${bankCode}: ${e.response?.data?.message || e.message}`,
+      );
+      return null;
     }
   }
 
