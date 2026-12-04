@@ -1005,7 +1005,9 @@ export class AuthService implements OnModuleInit {
         : undefined;
     const fields = Array.isArray(target)
       ? target.join(' ')
-      : String(target ?? '');
+      : typeof target === 'string'
+        ? target
+        : '';
     if (fields.includes('phone')) {
       return new ConflictException('Phone already registered');
     }
@@ -1070,8 +1072,6 @@ export class AuthService implements OnModuleInit {
             iOS: { bundleId: 'com.mycompany.farm' },
           },
         );
-
-        const safeHtml = this.notifications ? `...` : `...`;
 
         const buttonUrl = resetLink.includes('__/auth/action')
           ? resetLink
@@ -1496,7 +1496,7 @@ export class AuthService implements OnModuleInit {
       await tx.notifications.deleteMany({ where: { user_id: userId } });
     });
 
-    await this.logger.log(`Account deleted for user ${userId}`);
+    this.logger.log(`Account deleted for user ${userId}`);
 
     return { message: 'Account deleted successfully' };
   }
@@ -1563,6 +1563,13 @@ export class AuthService implements OnModuleInit {
     }
 
     if (!session) {
+      const recovered = await this.recoverLostRotation(
+        userId,
+        rawRefreshToken,
+        ip,
+        jwtId,
+      );
+      if (recovered) return recovered;
       await this.logSecurityEvent(
         userId,
         'REFRESH_TOKEN_INVALID',
@@ -1573,7 +1580,6 @@ export class AuthService implements OnModuleInit {
       throw new UnauthorizedException('Session not found or expired');
     }
 
-    // Check if this refresh token has already been used (token reuse detection)
     if (this.deviceBinding?.isEnabled() && session.trusted_device_id) {
       if (!deviceId) {
         throw new UnauthorizedException({
@@ -1589,10 +1595,9 @@ export class AuthService implements OnModuleInit {
           deviceId,
         ))
       ) {
-        await this.prisma.user_sessions.update({
-          where: { id: session.id },
-          data: { is_revoked: true },
-        });
+        // Reject without revoking. A stolen token is still useless on another
+        // device, and a transient device-id read failure on the owner's phone
+        // must not end a biometric session.
         await this.logSecurityEvent(
           userId,
           'REFRESH_DEVICE_MISMATCH',
@@ -1672,10 +1677,18 @@ export class AuthService implements OnModuleInit {
   }
 
   /** Mints a new access/refresh pair and stores the rotated session. */
-  private async issueRotatedSession(session: any, userId: string, ip?: string) {
-    const walletId = session.users?.wallets[0]?.id;
+  private async issueRotatedSession(
+    session: any,
+    userId: string,
+    ip?: string,
+    replaces?: string,
+  ) {
+    const walletId = session.users?.wallets?.[0]?.id;
     const userRole = session.users?.role ?? 'user';
-    const tokens = await this.issueTokens(userId, userRole, walletId);
+    const persistent = await this.biometricsEnabledFor(userId);
+    const tokens = await this.issueTokens(userId, userRole, walletId, {
+      persistent,
+    });
     const rounds = Number(this.cfg.get('BCRYPT_ROUNDS')) || 12;
 
     const rotated = await this.prisma.user_sessions.create({
@@ -1691,7 +1704,20 @@ export class AuthService implements OnModuleInit {
         expires_at: tokens.refresh_expires_at,
       },
     });
-    await rebindPushSession(this.prisma, userId, session.id, rotated.id);
+    try {
+      await this.prisma.user_sessions.update({
+        where: { id: replaces ?? session.id },
+        data: { replaced_by_id: rotated.id },
+      });
+    } catch {
+      // The link only enables lost-rotation recovery; rotation still succeeds.
+    }
+    await rebindPushSession(
+      this.prisma,
+      userId,
+      replaces ?? session.id,
+      rotated.id,
+    );
 
     await this.logSecurityEvent(
       userId,
@@ -1712,6 +1738,107 @@ export class AuthService implements OnModuleInit {
       },
       message: 'Tokens refreshed successfully',
     };
+  }
+
+  /** How long after a rotation a lost rotated pair can still be recovered. */
+  private static readonly LOST_ROTATION_WINDOW_MS = 30 * 86_400_000;
+
+  /**
+   * A refresh token that was rotated, but whose replacement never reached the
+   * phone (the app was swiped away or lost signal mid-refresh), would
+   * otherwise force a password or SMS login. Recover only when the chain
+   * from the presented session leads to a live session that has never been
+   * used: no refresh and no API call with its access token. Anything else
+   * (explicit logout, password reset, theft handling, a successor the client
+   * already used) stays rejected.
+   */
+  private async recoverLostRotation(
+    userId: string,
+    rawRefreshToken: string,
+    ip?: string,
+    jwtId?: string,
+  ) {
+    const since = new Date(Date.now() - AuthService.LOST_ROTATION_WINDOW_MS);
+    const where: any = {
+      user_id: userId,
+      used_at: { gt: since },
+      replaced_by_id: { not: null },
+    };
+    if (jwtId) where.jwt_id = jwtId;
+    let rotated: any[];
+    try {
+      rotated =
+        ((await this.prisma.user_sessions.findMany({
+          where,
+          orderBy: { used_at: 'desc' },
+          take: jwtId ? 1 : 10,
+          include: { users: { include: { wallets: { take: 1 } } } },
+        })) as any[]) ?? [];
+    } catch {
+      return null;
+    }
+    let origin: any = null;
+    for (const candidate of rotated) {
+      if (await bcrypt.compare(rawRefreshToken, candidate.refresh_token)) {
+        origin = candidate;
+        break;
+      }
+    }
+    if (!origin?.replaced_by_id) return null;
+
+    let nextId: string | null = origin.replaced_by_id;
+    let head: any = null;
+    for (let hop = 0; hop < 10 && nextId; hop++) {
+      const node: any = await this.prisma.user_sessions.findUnique({
+        where: { id: nextId },
+      });
+      if (!node || node.user_id !== userId) return null;
+      if (node.is_revoked === false || node.is_revoked === null) {
+        head = node;
+        break;
+      }
+      // Superseded by an earlier recovery: revoked, never used, has a successor.
+      if (!node.used_at && node.replaced_by_id) {
+        nextId = node.replaced_by_id;
+        continue;
+      }
+      return null;
+    }
+    if (!head || head.used_at || head.last_active_at) return null;
+    if (head.expires_at && new Date(head.expires_at).getTime() <= Date.now()) {
+      return null;
+    }
+    const claimed = await this.prisma.user_sessions.updateMany({
+      where: { id: head.id, is_revoked: false, used_at: null },
+      data: { is_revoked: true },
+    });
+    if (claimed.count !== 1) return null;
+    await this.logSecurityEvent(
+      userId,
+      'REFRESH_ROTATION_RECOVERED',
+      'Rotated refresh pair never reached the device; issued a new pair',
+      'medium',
+      ip,
+    );
+    return this.issueRotatedSession(
+      { ...head, users: origin.users },
+      userId,
+      ip,
+      head.id,
+    );
+  }
+
+  /** Biometric installs keep a refresh session until logout or revoke. */
+  private async biometricsEnabledFor(userId: string) {
+    try {
+      const bio = await this.prisma.biometric_settings?.findUnique({
+        where: { user_id: userId },
+        select: { enabled: true },
+      });
+      return bio?.enabled === true;
+    } catch {
+      return false;
+    }
   }
 
   /** Public so the app can decide between SMS and biometric unlock. */
@@ -1807,7 +1934,9 @@ export class AuthService implements OnModuleInit {
       );
     }
     const role = (user.role ?? 'user').toString().toLowerCase();
-    const tokens = await this.issueTokens(user.id, role, user.wallets[0]?.id);
+    const tokens = await this.issueTokens(user.id, role, user.wallets[0]?.id, {
+      persistent: true,
+    });
     const rounds = Number(this.cfg.get('BCRYPT_ROUNDS')) || 12;
     const renewed = await this.prisma.user_sessions.create({
       data: {
@@ -2460,7 +2589,12 @@ export class AuthService implements OnModuleInit {
     return `+${digits}`;
   }
 
-  private async issueTokens(userId: string, role: string, walletId?: string) {
+  private async issueTokens(
+    userId: string,
+    role: string,
+    walletId?: string,
+    opts: { persistent?: boolean } = {},
+  ) {
     // Security: Secrets MUST be set in environment (no hardcoded fallbacks)
     const accessSecret = this.cfg.get<string>('JWT_ACCESS_SECRET');
     const refreshSecret = this.cfg.get<string>('JWT_REFRESH_SECRET');
@@ -2472,7 +2606,9 @@ export class AuthService implements OnModuleInit {
     }
     const jti = randomBytes(16).toString('hex');
     const payload = { sub: userId, role, wallet_id: walletId, jti };
-    const refresh = this.refreshLifetime();
+    const refresh = opts.persistent
+      ? { expiresAt: null, seconds: null, expiresIn: undefined }
+      : this.refreshLifetime();
     const accessTtl = resolveAccessTtl(this.ttlEnv())
       .spec as `${number}${'s' | 'm' | 'h' | 'd'}`;
     const [access_token, refresh_token] = await Promise.all([

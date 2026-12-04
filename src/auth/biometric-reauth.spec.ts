@@ -125,7 +125,8 @@ describe('biometric re-auth', () => {
       data: expect.objectContaining({
         trusted_device_id: 'td-1',
         user_id: 'user-1',
-        expires_at: expect.any(Date),
+        // Biometric sessions stay until logout, revoke, or account deletion.
+        expires_at: null,
       }),
     });
   });
