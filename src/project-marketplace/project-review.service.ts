@@ -59,6 +59,9 @@ export class ProjectReviewService {
           business: {
             select: { legal_name: true, trading_name: true, status: true },
           },
+          token: {
+            select: { status: true, mode: true, asset_id: true, network: true },
+          },
         },
       }),
       this.prisma.investment_projects.count({ where }),
@@ -68,6 +71,14 @@ export class ProjectReviewService {
         ...presentProject(r),
         business: r.business,
         review_notes: r.review_notes,
+        token: r.token
+          ? {
+              status: r.token.status,
+              mode: r.token.mode,
+              network: r.token.network,
+              asset_id: r.token.asset_id?.toString() ?? null,
+            }
+          : null,
       })),
       meta: paginate(total, page, limit),
     };

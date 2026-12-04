@@ -261,7 +261,7 @@ export class TokenizationService {
   }
 
   /**
-   * Approve and create the ASA on Algorand TestNet. Allocations mirror the
+   * Approve and create the ASA on the configured Algorand network (Mainnet in production). Allocations mirror the
    * investments held at that moment (FARM custody). Only a confirmed algod
    * response is stored - nothing is written on failure except the error.
    */
@@ -270,7 +270,7 @@ export class TokenizationService {
     if (!cfg.enabled)
       throw new ServiceUnavailableException({
         message:
-          'Tokenization is disabled until Algorand TestNet is configured',
+          'Tokenization is disabled until Algorand Mainnet is configured',
         missing: cfg.missing,
         problems: cfg.problems,
       });

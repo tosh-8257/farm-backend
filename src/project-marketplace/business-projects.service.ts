@@ -15,6 +15,7 @@ import {
   DOCUMENT_VISIBILITY,
   EDITABLE,
   INSTRUMENT_TYPES,
+  ownerTrack,
   projectApplicationGaps,
   REQUIRED_DOCUMENTS,
   SECTORS,
@@ -180,21 +181,41 @@ export class BusinessProjectsService {
     const rows = await this.prisma.investment_projects.findMany({
       where: { business_id: actor.business.id, discarded_at: null },
       orderBy: { created_at: 'desc' },
+      include: { token: { select: { status: true, mode: true } } },
     });
-    return { data: rows.map((r) => this.shape(r)) };
+    return {
+      data: rows.map((r) => {
+        const t = ownerTrack(r, r.token);
+        const { token: _t, ...rest } = r;
+        void _t;
+        return {
+          ...this.shape(rest),
+          next_step: t.next_step,
+          can_discard: t.can_discard,
+          token_status: t.token?.status ?? null,
+        };
+      }),
+    };
   }
 
   async get(userId: string, id: string) {
     const { p } = await this.own(userId, id, 'projects:read');
-    const investors = await this.prisma.user_investments.groupBy({
-      by: ['status'],
-      where: { project_id: id },
-      _sum: { amount: true },
-      _count: { _all: true },
-    });
+    const [investors, token] = await Promise.all([
+      this.prisma.user_investments.groupBy({
+        by: ['status'],
+        where: { project_id: id },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      this.prisma.project_tokens.findUnique({
+        where: { project_id: id },
+        select: { status: true, mode: true },
+      }),
+    ]);
     return {
       data: {
         ...this.shape(p),
+        track: ownerTrack(p, token),
         documents: p.documents,
         updates: p.updates,
         reviews: p.reviews,
@@ -387,34 +408,35 @@ export class BusinessProjectsService {
   }
 
   /**
-   * Owner discards their own draft only. The row stays (discarded_at) so the
-   * audit trail remains. Submitted, funded, tokenized, or invested projects
-   * cannot be deleted here.
+   * Why a draft cannot be discarded, or null when it can. Only `draft` status
+   * qualifies; anything with funds, investments or a token record stays.
    */
-  async discard(userId: string, id: string) {
-    const { p } = await this.own(userId, id, 'projects:manage');
+  private async draftBlocker(p: {
+    id: string;
+    status?: string | null;
+    discarded_at?: Date | null;
+    raised_amount?: unknown;
+  }): Promise<string | null> {
     if ((p.status ?? '') !== 'draft' || p.discarded_at)
-      throw new BadRequestException(
-        'Only a draft project can be discarded. Submitted projects need a review decision.',
-      );
+      return 'Only a draft project can be discarded. Submitted projects need a review decision.';
     if (Number(p.raised_amount ?? 0) > 0)
-      throw new BadRequestException(
-        'This draft has recorded funds and cannot be discarded',
-      );
+      return 'This draft has recorded funds and cannot be discarded';
     const [investments, token] = await Promise.all([
-      this.prisma.user_investments.count({ where: { project_id: id } }),
-      this.prisma.project_tokens.findUnique({ where: { project_id: id } }),
+      this.prisma.user_investments.count({ where: { project_id: p.id } }),
+      this.prisma.project_tokens.findUnique({ where: { project_id: p.id } }),
     ]);
     if (investments > 0 || token)
-      throw new BadRequestException(
-        'This draft is linked to an investment or tokenization record and cannot be discarded',
-      );
+      return 'This draft is linked to an investment or tokenization record and cannot be discarded';
+    return null;
+  }
+
+  /** Soft-delete one draft (row kept for audit) and write the audit row. */
+  private async discardRow(userId: string, id: string): Promise<boolean> {
     const claimed = await this.prisma.investment_projects.updateMany({
       where: { id, status: 'draft', discarded_at: null },
       data: { discarded_at: new Date(), status: 'discarded' },
     });
-    if (!claimed.count)
-      throw new BadRequestException('This draft was already discarded');
+    if (!claimed.count) return false;
     await this.prisma.project_reviews.create({
       data: {
         project_id: id,
@@ -424,7 +446,144 @@ export class BusinessProjectsService {
         to_status: 'discarded',
       },
     });
+    return true;
+  }
+
+  /**
+   * Owner discards their own draft only. The row stays (discarded_at) so the
+   * audit trail remains. Submitted, funded, tokenized, or invested projects
+   * cannot be deleted here.
+   */
+  async discard(userId: string, id: string) {
+    const { p } = await this.own(userId, id, 'projects:manage');
+    const blocked = await this.draftBlocker(p);
+    if (blocked) throw new BadRequestException(blocked);
+    if (!(await this.discardRow(userId, id)))
+      throw new BadRequestException('This draft was already discarded');
     return { data: { id, status: 'discarded' } };
+  }
+
+  /**
+   * Clear every draft of the caller's business. Same rules as a single
+   * discard: only `draft` status, never one with funds, investments or a
+   * token record (those are reported as skipped, never touched).
+   */
+  async clearDrafts(userId: string) {
+    const actor = await this.access.resolve(userId, 'projects:manage');
+    const drafts = await this.prisma.investment_projects.findMany({
+      where: {
+        business_id: actor.business.id,
+        status: 'draft',
+        discarded_at: null,
+      },
+      select: {
+        id: true,
+        project_name: true,
+        status: true,
+        discarded_at: true,
+        raised_amount: true,
+      },
+    });
+    const cleared: string[] = [];
+    const skipped: {
+      id: string;
+      project_name: string | null;
+      reason: string;
+    }[] = [];
+    for (const d of drafts) {
+      const blocked = await this.draftBlocker(d);
+      if (blocked) {
+        skipped.push({
+          id: d.id,
+          project_name: d.project_name,
+          reason: blocked,
+        });
+        continue;
+      }
+      if (await this.discardRow(userId, d.id)) cleared.push(d.id);
+    }
+    return {
+      data: { cleared: cleared.length, cleared_ids: cleared, skipped },
+    };
+  }
+
+  /**
+   * Copy one of the owner's projects into a new draft (fields, milestones and
+   * documents; never money, status, review or token state). The way back from
+   * a rejected or cancelled project.
+   */
+  async duplicate(userId: string, id: string) {
+    const { actor, p } = await this.own(userId, id, 'projects:read');
+    await this.access.resolve(userId, 'projects:manage');
+    const copy: Record<string, unknown> = {};
+    for (const k of [
+      'sector',
+      'category',
+      'summary',
+      'description',
+      'location',
+      'country',
+      'banner_image',
+      'gallery_images',
+      'target_amount',
+      'minimum_investment',
+      'maximum_investment',
+      'instrument_type',
+      'duration_months',
+      'use_of_funds',
+      'risk_factors',
+      'team',
+    ] as const) {
+      const v = (p as Record<string, unknown>)[k];
+      if (v !== undefined && v !== null) copy[k] = v;
+    }
+    const name = `${p.project_name ?? 'Project'} (copy)`.slice(0, 255);
+    const created = await this.prisma.$transaction(async (tx) => {
+      const np = await tx.investment_projects.create({
+        data: {
+          ...copy,
+          project_name: name,
+          target_amount: (p.target_amount as any) ?? 0,
+          roi_percent: 0,
+          business_id: actor.business.id,
+          created_by: userId,
+          status: 'draft',
+        } as any,
+      });
+      if (p.milestones.length)
+        await tx.project_milestones.createMany({
+          data: p.milestones.map((m) => ({
+            project_id: np.id,
+            position: m.position,
+            title: m.title,
+            description: m.description ?? null,
+            amount: m.amount,
+          })),
+        });
+      if (p.documents.length)
+        await tx.project_documents.createMany({
+          data: p.documents.map((d) => ({
+            project_id: np.id,
+            kind: d.kind,
+            title: d.title,
+            url: d.url,
+            visibility: d.visibility,
+            uploaded_by: userId,
+          })),
+        });
+      await tx.project_reviews.create({
+        data: {
+          project_id: np.id,
+          actor_id: userId,
+          action: 'duplicate',
+          from_status: null,
+          to_status: 'draft',
+          notes: `Copied from ${id}`,
+        },
+      });
+      return np;
+    });
+    return { data: this.shape(created) };
   }
 
   /** Replace the milestone plan (only while the project is editable). */

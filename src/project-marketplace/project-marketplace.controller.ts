@@ -164,9 +164,24 @@ export class BusinessProjectsController {
   ) {
     return this.svc.get(u.id, id);
   }
+  @Delete('drafts')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Clear all of my business drafts (draft status only; never submitted or funded)',
+  })
+  clearDrafts(@CurrentUser() u: any) {
+    return this.svc.clearDrafts(u.id);
+  }
   @Delete(':id')
   discard(@CurrentUser() u: any, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.discard(u.id, id);
+  }
+  @Post(':id/duplicate')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Copy a project into a new draft' })
+  duplicate(@CurrentUser() u: any, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.duplicate(u.id, id);
   }
   @Patch(':id') update(
     @CurrentUser() u: any,
@@ -276,12 +291,7 @@ export class AdminProjectsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ReviewActionDto,
   ) {
-    return this.svc.transition(
-      u.id,
-      id,
-      dto.action,
-      dto.notes || dto.reason,
-    );
+    return this.svc.transition(u.id, id, dto.action, dto.notes || dto.reason);
   }
   /** Project made a loss: refund this project's consolidation reserve pro-rata. */
   @Post(':id/consolidation-refund')

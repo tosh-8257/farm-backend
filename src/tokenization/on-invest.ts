@@ -5,7 +5,7 @@ import { chainConfig } from '../chain-wallet/chain-config';
 /**
  * "Tokenize at listing, deliver as they invest". OFF unless
  * TOKENIZE_ON_INVEST_ENABLED=true AND tokenization itself is configured
- * (TestNet only, see algorand-config). Delivery additionally needs custodial
+ * (network from algorand-config; Mainnet in production). Delivery additionally needs custodial
  * chain wallets on the SAME network as the token.
  */
 export function onInvestConfig(env: NodeJS.ProcessEnv = process.env) {
