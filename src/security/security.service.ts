@@ -96,6 +96,23 @@ export class SecurityService {
       },
     });
 
+    // Biometric installs stay signed in until logout, revoke, or deletion:
+    // drop the timer on this user's live refresh sessions.
+    try {
+      await this.prisma.user_sessions.updateMany({
+        where: {
+          user_id: userId,
+          OR: [{ is_revoked: false }, { is_revoked: null }],
+          expires_at: { gt: new Date() },
+        },
+        data: { expires_at: null },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not make sessions persistent for user=${userId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
     this.logger.log(
       `Biometrics enabled for user=${userId}, device=${deviceId}`,
     );
