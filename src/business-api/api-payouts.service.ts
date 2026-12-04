@@ -14,6 +14,7 @@ import { ApiPayoutDto } from './business-api.dto';
 import {
   businessWalletEnabled,
   internalMove,
+  returnBusinessPayoutFundingInTx,
   personalWalletOf,
   settlementWalletFor,
 } from '../business-ops/business-wallet';
@@ -225,6 +226,7 @@ export class ApiPayoutsService {
       }
     }
 
+    let submitted = false;
     try {
       const preAuthorized = ctx.keyId
         ? `business_api_key:${ctx.keyId}`
@@ -270,6 +272,26 @@ export class ApiPayoutsService {
           response,
         },
       });
+      submitted = true;
+      // The transfer can fail synchronously (e.g. Paystack refused it) before
+      // the reference was saved above, so the failure hook could not see this
+      // record. Re-check now and return the funding to the business wallet.
+      if (funded && dto.method !== 'ONCHAIN' && res?.reference) {
+        const w2 = await this.prisma.withdrawal.findUnique({
+          where: { reference: res.reference },
+          select: { status: true, rejectionReason: true },
+        });
+        if (w2?.status === 'FAILED') {
+          const returned = await this.prisma.$transaction((tx: any) =>
+            returnBusinessPayoutFundingInTx(
+              tx,
+              res.reference,
+              w2.rejectionReason ?? 'Withdrawal failed',
+            ),
+          );
+          if (returned) response.data.status = 'FAILED';
+        }
+      }
       await this.prisma.audit_logs
         .create({
           data: {
@@ -297,6 +319,9 @@ export class ApiPayoutsService {
       });
       return response;
     } catch (e: any) {
+      // Once submitted, the withdrawal is live and owns the money; a later
+      // failure returns it through the withdrawal failure hook.
+      if (submitted) throw e;
       if (funded) {
         // Withdrawal rejected: return the funding to the business wallet.
         await internalMove(this.prisma, {

@@ -28,6 +28,7 @@ function createFakeDb(initialBalance: number) {
   const withdrawals: any[] = [];
   const transactions: any[] = [];
   const ledger: any[] = [];
+  const payoutLookups: string[] = [];
   const tick = () => new Promise((r) => setImmediate(r));
 
   const makeClient = (undo: Array<() => void>) => {
@@ -158,6 +159,12 @@ function createFakeDb(initialBalance: number) {
         create: async ({ data }: any) => (ledger.push(data), data),
         findFirst: async () => null,
       },
+      business_api_payouts: {
+        findFirst: async ({ where }: any) => {
+          payoutLookups.push(where.withdrawal_reference);
+          return null;
+        },
+      },
     };
     return client;
   };
@@ -179,6 +186,7 @@ function createFakeDb(initialBalance: number) {
     withdrawals,
     transactions,
     ledger,
+    payoutLookups,
   };
 }
 
@@ -563,5 +571,31 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
     await expect(
       service.refundLegacyWithdrawal(db.withdrawals[1].reference, 'super-1'),
     ).rejects.toThrow(/Only legacy/);
+  });
+
+  it('a failed fiat withdrawal looks for a business payout to return to the business wallet; on-chain ones do not', async () => {
+    await build(1000);
+    const seed = (reference: string, method: string) => {
+      db.wallet.locked_balance += 100;
+      db.withdrawals.push({
+        id: `wd-${reference}`,
+        reference,
+        userId: 'user-1',
+        amount: 100,
+        method,
+        status: 'PROCESSING',
+        createdAt: new Date(),
+      });
+    };
+    seed('fiat-ref-1', 'MOBILE_MONEY');
+    seed('chain-ref-1', 'ONCHAIN');
+    await expect(
+      service.rejectWithdrawal('fiat-ref-1', 'Paystack transfer failed'),
+    ).resolves.toBe(true);
+    await expect(
+      service.rejectWithdrawal('chain-ref-1', 'expired', { onchainSafe: true }),
+    ).resolves.toBe(true);
+    expect(db.payoutLookups).toEqual(['fiat-ref-1']);
+    expect(db.wallet.locked_balance).toBe(0);
   });
 });

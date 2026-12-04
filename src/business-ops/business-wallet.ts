@@ -156,71 +156,146 @@ export async function settlementWalletFor(
   return ownerUserId ? personal(db, ownerUserId) : null;
 }
 
+type MoveParams = {
+  fromId: string;
+  toId: string;
+  amount: number;
+  kind: string;
+  description: string;
+  metadata?: Record<string, unknown>;
+};
+
 /**
  * Free internal move between two wallets in one DB transaction (no fee).
  * Throws if the source's available balance (balance - locked) would go negative.
  */
-export function internalMove(
-  prisma: any,
-  p: {
-    fromId: string;
-    toId: string;
-    amount: number;
-    kind: string;
-    description: string;
-    metadata?: Record<string, unknown>;
-  },
-) {
-  return prisma.$transaction(async (tx: any) => {
-    try {
-      await debitAvailable(tx, p.fromId, p.amount);
-    } catch {
-      throw new Error('INSUFFICIENT_BUSINESS_BALANCE');
-    }
-    const from = await tx.wallets.findUnique({ where: { id: p.fromId } });
-    const to = await tx.wallets.update({
-      where: { id: p.toId },
-      data: { balance: { increment: p.amount } },
-    });
-    const t = await tx.transactions.create({
-      data: {
-        transaction_reference: generateTxReference(),
-        sender_wallet_id: p.fromId,
-        receiver_wallet_id: p.toId,
-        transaction_type: 'transfer',
-        status: 'completed',
+export function internalMove(prisma: any, p: MoveParams) {
+  return prisma.$transaction((tx: any) => internalMoveInTx(tx, p));
+}
+
+/** Same as internalMove, inside the caller's transaction. */
+export async function internalMoveInTx(tx: any, p: MoveParams) {
+  try {
+    await debitAvailable(tx, p.fromId, p.amount);
+  } catch {
+    throw new Error('INSUFFICIENT_BUSINESS_BALANCE');
+  }
+  const from = await tx.wallets.findUnique({ where: { id: p.fromId } });
+  const to = await tx.wallets.update({
+    where: { id: p.toId },
+    data: { balance: { increment: p.amount } },
+  });
+  const t = await tx.transactions.create({
+    data: {
+      transaction_reference: generateTxReference(),
+      sender_wallet_id: p.fromId,
+      receiver_wallet_id: p.toId,
+      transaction_type: 'transfer',
+      status: 'completed',
+      amount: p.amount,
+      fee: 0,
+      net_amount: p.amount,
+      description: p.description,
+      metadata: { kind: p.kind, ...(p.metadata ?? {}) },
+      processed_at: new Date(),
+    },
+  });
+  await tx.ledger_entries.createMany({
+    data: [
+      {
+        transaction_id: t.id,
+        wallet_id: p.fromId,
+        entry_type: 'debit',
         amount: p.amount,
-        fee: 0,
-        net_amount: p.amount,
+        balance_before: Number(from.balance) + p.amount,
+        balance_after: Number(from.balance),
         description: p.description,
-        metadata: { kind: p.kind, ...(p.metadata ?? {}) },
-        processed_at: new Date(),
+        category: p.kind,
+      },
+      {
+        transaction_id: t.id,
+        wallet_id: p.toId,
+        entry_type: 'credit',
+        amount: p.amount,
+        balance_before: Number(to.balance) - p.amount,
+        balance_after: Number(to.balance),
+        description: p.description,
+        category: p.kind,
+      },
+    ],
+  });
+  return t;
+}
+
+/**
+ * A business payout is funded by moving the amount business wallet -> the
+ * owner's personal wallet, then withdrawing from the personal wallet. When
+ * that withdrawal later fails (Paystack webhook, reconciler, status check,
+ * admin reject), the hold is released on the personal wallet. This moves the
+ * funding back to the business wallet, exactly once, in the caller's
+ * transaction (right after the hold is released).
+ *
+ * Returns true when funds were returned. False when the withdrawal is not a
+ * submitted business payout, was not funded from the business wallet
+ * (BUSINESS_WALLET_ENABLED off, so the owner refund is already correct), or
+ * the personal wallet cannot be debited (e.g. frozen); then nothing changes
+ * and the refund stays on the personal wallet, as before.
+ */
+export async function returnBusinessPayoutFundingInTx(
+  tx: any,
+  withdrawalReference: string,
+  reason: string,
+): Promise<boolean> {
+  const rec = await tx.business_api_payouts.findFirst({
+    where: { withdrawal_reference: withdrawalReference, status: 'submitted' },
+  });
+  if (!rec) return false;
+  const funding = await tx.transactions.findFirst({
+    where: {
+      status: 'completed',
+      AND: [
+        { metadata: { path: ['kind'], equals: 'business_payout_funding' } },
+        { metadata: { path: ['payout_record'], equals: rec.id } },
+      ],
+    },
+  });
+  if (!funding?.sender_wallet_id || !funding?.receiver_wallet_id) return false;
+  const previous =
+    rec.response && typeof rec.response === 'object' ? rec.response : {};
+  const claim = await tx.business_api_payouts.updateMany({
+    where: { id: rec.id, status: 'submitted' },
+    data: {
+      status: 'failed',
+      error: `Payout failed after submit: ${reason}`.slice(0, 500),
+      response: {
+        ...previous,
+        data: { ...(previous.data ?? {}), status: 'FAILED' },
+        refunded_to: 'business_wallet',
+      },
+    },
+  });
+  if (claim.count !== 1) return false;
+  try {
+    await internalMoveInTx(tx, {
+      fromId: funding.receiver_wallet_id,
+      toId: funding.sender_wallet_id,
+      amount: Number(funding.amount),
+      kind: 'business_payout_funding_reversal',
+      description: 'Business payout failed; returned',
+      metadata: {
+        business_id: rec.business_id,
+        payout_record: rec.id,
+        withdrawal_reference: withdrawalReference,
       },
     });
-    await tx.ledger_entries.createMany({
-      data: [
-        {
-          transaction_id: t.id,
-          wallet_id: p.fromId,
-          entry_type: 'debit',
-          amount: p.amount,
-          balance_before: Number(from.balance) + p.amount,
-          balance_after: Number(from.balance),
-          description: p.description,
-          category: p.kind,
-        },
-        {
-          transaction_id: t.id,
-          wallet_id: p.toId,
-          entry_type: 'credit',
-          amount: p.amount,
-          balance_before: Number(to.balance) - p.amount,
-          balance_after: Number(to.balance),
-          description: p.description,
-          category: p.kind,
-        },
-      ],
+  } catch {
+    // Guarded debit refused (no SQL error): undo the claim, keep the refund
+    // on the personal wallet rather than block the withdrawal refund.
+    await tx.business_api_payouts.update({
+      where: { id: rec.id },
+      data: { status: 'submitted', error: null, response: rec.response },
     });
-    return t;
-  });
+    return false;
+  }
+  return true;
 }

@@ -23,6 +23,7 @@ import { WebsocketGateway } from '../websocket/websocket.gateway';
 import { PaystackTransferInitiationError } from '../paystack/paystack.service';
 import { Cron } from '@nestjs/schedule';
 import { NowpaymentsService } from '../nowpayments/nowpayments.service';
+import { returnBusinessPayoutFundingInTx } from '../business-ops/business-wallet';
 
 /**
  * NOWPayments crypto WITHDRAWALS are retired (replaced by on-chain ALGO, FARM
@@ -1466,6 +1467,7 @@ export class WithdrawService {
     const previousLocked = Number(wallet.locked_balance ?? 0);
     const unlockAmount = Math.min(previousLocked, amount);
 
+    let returnedToBusiness = false;
     const rejected = await this.prisma.$transaction(async (tx) => {
       const claim = await tx.withdrawal.updateMany({
         where: { reference, status: { in: ['PENDING', 'PROCESSING'] } },
@@ -1515,9 +1517,22 @@ export class WithdrawService {
           },
         });
       }
+      // A failed business payout goes back to the business wallet, not the
+      // owner's personal wallet (ONCHAIN payouts do this in their own queue).
+      if (withdrawal.method !== 'ONCHAIN') {
+        returnedToBusiness = await returnBusinessPayoutFundingInTx(
+          tx,
+          reference,
+          reason,
+        );
+      }
       return true;
     });
     if (!rejected) return false;
+    if (returnedToBusiness)
+      this.logger.log(
+        `Business payout ${reference} failed; funding returned to the business wallet`,
+      );
 
     await Promise.all([
       this.cache.cacheInvalidatePattern(`wallet:${withdrawal.userId}:balance`),
