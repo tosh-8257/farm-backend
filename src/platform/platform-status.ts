@@ -1,6 +1,7 @@
 import { commissionBps } from '../commerce/order-rules';
 import { integrationConfig } from './integration-config';
 import { farmRuntime } from './runtime';
+import { lipaEnabled, lipaFeeBps } from '../lipa-na-farm/lipa-na-farm.rules';
 
 export interface ModuleStatus {
   id: string;
@@ -54,6 +55,11 @@ export function platformStatus(
       gated_by: INTEGRATION_FLAGS[row.provider] ?? null,
     })),
     {
+      id: 'lipa_na_farm',
+      enabled: lipaEnabled(env),
+      gated_by: 'LIPA_NA_FARM_ENABLED',
+    },
+    {
       id: 'commission',
       enabled: bps != null,
       gated_by: 'DROPSHIP_COMMISSION_BPS',
@@ -67,6 +73,10 @@ export function platformStatus(
       commission: {
         enabled: bps != null,
         bps,
+      },
+      lipa_na_farm: {
+        enabled: lipaEnabled(env),
+        fee_bps: lipaFeeBps(env),
       },
     },
   };
