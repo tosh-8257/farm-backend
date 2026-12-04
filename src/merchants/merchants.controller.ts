@@ -78,6 +78,10 @@ export class MerchantsController {
 
   @Permissions('merchant:write')
   @Post('payout')
+  @ApiOperation({
+    deprecated: true,
+    summary: 'Retired. Answers 410. Use Withdraw or POST /business/payouts.',
+  })
   payout(@CurrentUser() u: any, @Body() dto: PayoutDto) {
     return this.svc.requestPayout(u.id, dto);
   }

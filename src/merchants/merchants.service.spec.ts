@@ -1,3 +1,4 @@
+import { GoneException } from '@nestjs/common';
 import { MerchantsService } from './merchants.service';
 
 describe('MerchantsService QR access', () => {
@@ -198,5 +199,26 @@ describe('MerchantsService QR access', () => {
       service.getPayouts('user-1', { page: 1, limit: 20 }),
     ).rejects.toThrow('Merchant application is pending approval');
     expect(prisma.merchant_payouts.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('MerchantsService retired payout request', () => {
+  it('answers 410 and writes nothing, so no unreserved payout row is created', () => {
+    const prisma: any = {
+      merchants: { findFirst: jest.fn() },
+      merchant_payouts: { create: jest.fn() },
+      wallets: { findFirst: jest.fn() },
+    };
+    const service = new MerchantsService(prisma, {} as any, {} as any);
+    expect(() =>
+      service.requestPayout('user-1', {
+        amount: 50,
+        payout_method: 'M-PESA',
+        account_name: 'A',
+        account_number: '0712345678',
+      }),
+    ).toThrow(GoneException);
+    expect(prisma.merchant_payouts.create).not.toHaveBeenCalled();
+    expect(prisma.merchants.findFirst).not.toHaveBeenCalled();
   });
 });
