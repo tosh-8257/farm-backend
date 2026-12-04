@@ -954,3 +954,30 @@ describe('secret redaction', () => {
     expect(out).not.toMatch(/abc123|abcdefghijk|eyJabcdefghijklmn|pk\.abc/);
   });
 });
+
+describe('store list through the response wrapper', () => {
+  it('keeps the store switches in meta.flags so the wrapper does not drop them', async () => {
+    process.env.SHOPIFY_ENABLED = 'true';
+    process.env.WOOCOMMERCE_ENABLED = 'false';
+    const svc = new ExternalStoresService(prismaDouble(), shopifyClient());
+    const out = await svc.list('b');
+    // Same rule as ResponseInterceptor: only data, message and meta survive.
+    const wrapped = {
+      success: true,
+      data: out.data,
+      meta: (out as { meta?: { flags?: Record<string, boolean> } }).meta,
+    };
+    expect(wrapped.data).toEqual([]);
+    expect(wrapped.meta?.flags?.shopify).toBe(true);
+    expect(wrapped.meta?.flags?.woocommerce).toBe(false);
+  });
+
+  it('keeps the disconnect clean-up note in meta', async () => {
+    const prisma = prismaDouble();
+    prisma.external_store_connections.findFirst.mockResolvedValue(connection());
+    const svc = new ExternalStoresService(prisma, shopifyClient());
+    const out = await svc.disconnect('b', connection().id);
+    expect(out.data.status).toBe('disconnected');
+    expect(out.meta.note).toContain('Shopify admin');
+  });
+});

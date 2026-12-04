@@ -77,6 +77,7 @@ export class BusinessTeamService {
         orderBy: { created_at: 'asc' },
       }),
     ]);
+    const invites = await this.pendingInvites(a.business.id);
     return {
       data: [
         {
@@ -93,8 +94,14 @@ export class BusinessTeamService {
           permissions: permissionsFor(m.role),
         })),
       ],
-      invites: await this.pendingInvites(a.business.id),
-      meta: { my_role: a.role, assignable_roles: assignableRoles(a.role) },
+      invites,
+      // The global response wrapper keeps only data, message and meta, so
+      // pending invites ride in meta for the app.
+      meta: {
+        my_role: a.role,
+        assignable_roles: assignableRoles(a.role),
+        invites,
+      },
     };
   }
 
