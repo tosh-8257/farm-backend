@@ -11,6 +11,8 @@ import { ConfigService } from '@nestjs/config';
 export const VOICE_MAX_BYTES = 2 * 1024 * 1024; // ~60 s of compressed speech
 export const VOICE_MAX_SECONDS = 60;
 export const STT_MODEL = 'grok-voice-transcribe-2.0';
+export const TTS_MAX_CHARS = 1500;
+export const TTS_DEFAULT_VOICE = 'eve';
 const ALLOWED =
   /^audio\/(webm|ogg|opus|mpeg|mp3|mp4|m4a|x-m4a|aac|wav|x-wav|wave|flac)$|^video\/(webm|mp4)$/;
 
@@ -31,6 +33,78 @@ export class VoiceService {
       this.config.get<string>('AI_VOICE_ENABLED') !== 'false' &&
       !!this.config.get<string>('AI_API_KEY')
     );
+  }
+
+  /**
+   * "Call Mkulima" server voice (xAI TTS) and the one-trip call turn endpoint.
+   * Off unless MKULIMA_CALL_ENABLED=true; the app then falls back to the
+   * existing STT + chat endpoints and the phone's own voice.
+   */
+  callEnabled() {
+    return (
+      this.enabled() &&
+      this.config.get<string>('MKULIMA_CALL_ENABLED') === 'true'
+    );
+  }
+
+  /** Speaks one Mkulima reply with xAI TTS. Returns MP3 bytes; nothing is stored. */
+  async speak(text: string, language?: string | null): Promise<Buffer> {
+    if (!this.callEnabled())
+      throw new ServiceUnavailableException('Mkulima calls are not enabled');
+    const clean = spokenText(text);
+    if (!clean) throw new BadRequestException('Nothing to say');
+    const base = (
+      this.config.get<string>('AI_BASE_URL') || 'https://api.x.ai/v1'
+    ).replace(/\/+$/, '');
+    const voice =
+      this.config.get<string>('MKULIMA_CALL_VOICE') || TTS_DEFAULT_VOICE;
+    const ctrl = new AbortController();
+    const t = setTimeout(
+      () => ctrl.abort(),
+      Number(this.config.get<string>('AI_TIMEOUT_MS') ?? 30000),
+    );
+    try {
+      const res = await fetch(`${base}/tts`, {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.config.get<string>('AI_API_KEY')}`,
+        },
+        body: JSON.stringify({
+          text: clean,
+          voice_id: voice,
+          language: ttsLanguage(language),
+          text_normalization: true,
+          output_format: { codec: 'mp3', sample_rate: 24000, bit_rate: 64000 },
+        }),
+      });
+      if (!res.ok) {
+        this.log.warn(`TTS failed: HTTP ${res.status}`);
+        throw new HttpException(
+          'Mkulima could not speak that reply',
+          res.status === 429
+            ? HttpStatus.TOO_MANY_REQUESTS
+            : HttpStatus.BAD_GATEWAY,
+        );
+      }
+      const audio = Buffer.from(await res.arrayBuffer());
+      if (!audio.length)
+        throw new HttpException(
+          'Mkulima could not speak that reply',
+          HttpStatus.BAD_GATEWAY,
+        );
+      return audio;
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      this.log.warn(`TTS error: ${(e as Error)?.name}`);
+      throw new HttpException(
+        'Mkulima could not speak that reply',
+        HttpStatus.BAD_GATEWAY,
+      );
+    } finally {
+      clearTimeout(t);
+    }
   }
 
   async transcribe(
@@ -146,3 +220,36 @@ export function languageInstruction(lang?: string | null) {
   if (l.startsWith('en')) return '';
   return `The user's language code is "${l}". Reply in that language.`;
 }
+
+/** Strips markdown and caps length so a reply reads naturally out loud. */
+export function spokenText(text: string) {
+  return String(text ?? '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_#`>|~]/g, '')
+    .replace(/^\s*[-•]\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, TTS_MAX_CHARS);
+}
+
+/**
+ * xAI TTS takes a BCP-47 code or "auto". English is pinned; everything else
+ * (Swahili, Sheng, Kikuyu, Luo, Kalenjin, Kamba, Luhya, Somali, ...) uses auto
+ * so an unsupported code never fails the reply.
+ */
+export function ttsLanguage(lang?: string | null) {
+  const l = (lang ?? '').toLowerCase().trim();
+  return l.startsWith('en') ? 'en' : 'auto';
+}
+
+/** Voice must never carry a PIN into Mkulima. */
+export function looksLikeSpokenPin(text: string) {
+  const lower = String(text ?? '').toLowerCase();
+  return /\b(pin|nambari ya siri|siri)\b/.test(lower) && /\d{4,8}/.test(lower);
+}
+
+/** Added to the system prompt during a voice call. */
+export const CALL_INSTRUCTION =
+  'You are on a live voice call with the user. Reply in one to three short spoken sentences, no markdown, lists, tables, links or emojis. Say amounts in words a person would say. ' +
+  'If you prepare a payment or booking, say it is waiting on their screen and they must confirm it with their PIN or fingerprint; never say it was sent. Never ask the user to say their PIN.';
