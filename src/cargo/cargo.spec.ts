@@ -149,3 +149,113 @@ describe('cargo', () => {
     expect(receipt.data.maps_verified).toBe(false);
   });
 });
+
+describe('cargo with Mapbox routes', () => {
+  const rates = () => ({
+    cargo_rates: {
+      findMany: jest.fn().mockResolvedValue([
+        {
+          from_zone: 'nairobi',
+          to_zone: 'nairobi',
+          base_fee_farm: 100,
+          per_kg_farm: 10,
+          per_km_farm: 20,
+        },
+      ]),
+    },
+  });
+  const points = {
+    pickup: { lat: -1.2864, lng: 36.8172 },
+    delivery: { lat: -1.3192, lng: 36.9278 },
+  };
+  const maps = (route: unknown) =>
+    ({ enabled: true, route: jest.fn().mockResolvedValue(route) }) as any;
+
+  it('adds the distance charge and a real ETA when a route exists', async () => {
+    const m = maps({ distance_km: 15.4, duration_minutes: 25, geometry: [] });
+    const svc = new CargoService(rates() as any, undefined, m);
+    const quote = await svc.quote('Nairobi', 'Nairobi', 2, points);
+    expect(quote).toMatchObject({
+      price_farm: 100 + 2 * 10 + 15.4 * 20,
+      pricing: 'base_plus_kg_plus_km',
+      distance_km: 15.4,
+      eta: 25,
+      maps_verified: true,
+    });
+  });
+
+  it('keeps the old price and no ETA when points are missing', async () => {
+    const m = maps({ distance_km: 15.4, duration_minutes: 25, geometry: [] });
+    const svc = new CargoService(rates() as any, undefined, m);
+    const quote = await svc.quote('Nairobi', 'Nairobi', 2);
+    expect(quote).toMatchObject({
+      price_farm: 120,
+      eta: null,
+      maps_verified: false,
+    });
+    expect(m.route).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the zone price when Mapbox fails', async () => {
+    const m = {
+      enabled: true,
+      route: jest.fn().mockRejectedValue(new Error('down')),
+    } as any;
+    const svc = new CargoService(rates() as any, undefined, m);
+    const quote = await svc.quote('Nairobi', 'Nairobi', 2, points);
+    expect(quote).toMatchObject({
+      price_farm: 120,
+      distance_km: null,
+      maps_verified: false,
+    });
+  });
+
+  it('uses the route passed in, so a booking cannot drift from its charge', async () => {
+    const m = maps({ distance_km: 99, duration_minutes: 99, geometry: [] });
+    const svc = new CargoService(rates() as any, undefined, m);
+    const preset = { distance_km: 10, duration_minutes: 20, geometry: [] };
+    const quote = await svc.quote('Nairobi', 'Nairobi', 2, points, preset);
+    expect(quote.price_farm).toBe(100 + 20 + 200);
+    expect(m.route).not.toHaveBeenCalled();
+    const none = await svc.quote('Nairobi', 'Nairobi', 2, points, null);
+    expect(none.price_farm).toBe(120);
+  });
+
+  it('shows the owner the latest courier position only', async () => {
+    const prisma: any = {
+      cargo_shipments: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 's',
+          status: 'in_transit',
+          pickup_lat: -1.28,
+          pickup_lng: 36.81,
+          delivery_lat: -1.31,
+          delivery_lng: 36.92,
+          distance_km: 15.4,
+          eta_minutes: 25,
+        }),
+      },
+      delivery_jobs: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'j', status: 'assigned' }),
+      },
+      partner_locations: {
+        findFirst: jest.fn().mockResolvedValue({
+          lat: -1.3,
+          lng: 36.85,
+          recorded_at: new Date(0),
+        }),
+      },
+    };
+    const res = await new CargoService(prisma).tracking('u', 's');
+    expect(prisma.cargo_shipments.findFirst).toHaveBeenCalledWith({
+      where: { id: 's', user_id: 'u' },
+    });
+    expect(res.data).toMatchObject({
+      courier: { lat: -1.3, lng: 36.85 },
+      pickup: { lat: -1.28, lng: 36.81 },
+      eta_minutes: 25,
+    });
+  });
+});

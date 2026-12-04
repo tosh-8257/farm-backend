@@ -2625,15 +2625,85 @@ model supplier_fulfilments {
 }
 
 model external_store_connections {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  business_id String   @db.Uuid
-  platform    String   @db.VarChar(20)
-  shop_domain String   @db.VarChar(255)
-  status      String   @default("unverified") @db.VarChar(20)
-  created_at  DateTime @default(now()) @db.Timestamptz(6)
-  jobs        external_store_sync_jobs[]
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  business_id         String    @db.Uuid
+  platform            String    @db.VarChar(20)
+  shop_domain         String    @db.VarChar(255)
+  status              String    @default("unverified") @db.VarChar(20)
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  /// User who started the connection. Imported products go to their supplier profile.
+  connected_by        String?   @db.Uuid
+  /// Shopify offline access token, AES-256-GCM via FIELD_ENCRYPTION_KEY.
+  access_token_enc    String?
+  /// WooCommerce REST consumer key and secret, encrypted the same way.
+  consumer_key_enc    String?
+  consumer_secret_enc String?
+  /// WooCommerce webhook signing secret, encrypted.
+  webhook_secret_enc  String?
+  scopes              String?   @db.VarChar(500)
+  /// Single-use OAuth state nonce (sha256 hex). Cleared on callback.
+  oauth_nonce         String?   @db.VarChar(64)
+  location_id         String?   @db.VarChar(120)
+  currency            String?   @db.VarChar(5)
+  last_synced_at      DateTime? @db.Timestamptz(6)
+  last_error          String?
+  uninstalled_at      DateTime? @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  jobs                external_store_sync_jobs[]
+  products            external_store_products[]
+  orders              external_store_orders[]
 
   @@unique([business_id, platform, shop_domain])
+  @@index([platform, shop_domain])
+}
+
+/// One external variant mapped to one FARM catalogue variant.
+model external_store_products {
+  id                  String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  connection_id       String                     @db.Uuid
+  external_product_id String                     @db.VarChar(120)
+  external_variant_id String                     @db.VarChar(120)
+  inventory_item_id   String?                    @db.VarChar(120)
+  variant_id          String                     @db.Uuid
+  /// Stock both sides agreed on at the last sync. Used for two-way merges.
+  last_synced_stock   Int                        @default(0)
+  created_at          DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
+  connection          external_store_connections @relation(fields: [connection_id], references: [id], onDelete: Cascade)
+
+  @@unique([connection_id, external_variant_id])
+  @@index([variant_id])
+}
+
+/// Orders placed on the external store. They were paid on that store, so no
+/// FARM money moves here. They only adjust stock and track fulfilment.
+model external_store_orders {
+  id                String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  connection_id     String                     @db.Uuid
+  external_order_id String                     @db.VarChar(120)
+  order_number      String?                    @db.VarChar(60)
+  status            String                     @default("received") @db.VarChar(20)
+  currency          String?                    @db.VarChar(5)
+  total             Decimal?                   @db.Decimal(30, 8)
+  items             Json
+  tracking          String?
+  fulfilled_at      DateTime?                  @db.Timestamptz(6)
+  created_at        DateTime                   @default(now()) @db.Timestamptz(6)
+  connection        external_store_connections @relation(fields: [connection_id], references: [id], onDelete: Cascade)
+
+  @@unique([connection_id, external_order_id])
+}
+
+/// Every verified webhook delivery, keyed so a retry is a no-op.
+model external_store_webhook_events {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  platform    String   @db.VarChar(20)
+  event_key   String   @db.VarChar(200)
+  topic       String   @db.VarChar(80)
+  shop_domain String   @db.VarChar(255)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([platform, event_key])
 }
 
 model external_store_sync_jobs {
@@ -2656,6 +2726,8 @@ model cargo_rates {
   price_farm    Decimal  @db.Decimal(30, 8)
   base_fee_farm Decimal? @db.Decimal(30, 8)
   per_kg_farm   Decimal? @db.Decimal(30, 8)
+  /// Optional distance charge. Used only when the quote has a Mapbox route.
+  per_km_farm   Decimal? @db.Decimal(30, 8)
   active        Boolean  @default(true)
 
   @@index([from_zone, to_zone, active])
@@ -2681,6 +2753,12 @@ model cargo_shipments {
   order_id               String?  @db.Uuid
   pickup_address         String?
   delivery_address       String?
+  pickup_lat             Decimal? @db.Decimal(9, 6)
+  pickup_lng             Decimal? @db.Decimal(9, 6)
+  delivery_lat           Decimal? @db.Decimal(9, 6)
+  delivery_lng           Decimal? @db.Decimal(9, 6)
+  distance_km            Decimal? @db.Decimal(10, 2)
+  eta_minutes            Int?
   farm_share_bps         Int?
   partner_share_bps      Int?
   created_at             DateTime @default(now()) @db.Timestamptz(6)

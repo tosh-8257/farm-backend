@@ -16,7 +16,13 @@ import { AuthModule } from '../auth/auth.module';
 import { CommerceService } from './commerce.service';
 import { BusinessOpsModule } from '../business-ops/business-ops.module';
 import { ExternalStoresService } from './external-stores.service';
-import { ExternalStoresController } from './external-stores.controller';
+import {
+  ExternalStoresController,
+  StoreIntegrationsController,
+} from './external-stores.controller';
+import { ShopifyClient } from './stores/shopify.client';
+import { WooCommerceClient } from './stores/woocommerce.client';
+import { CurrencyModule } from '../currency/currency.module';
 import {
   CommerceAiController,
   SettlementController,
@@ -46,12 +52,14 @@ import {
     PayoutModule,
     NotificationsModule,
     EscrowModule,
+    CurrencyModule,
   ],
   controllers: [
     SupplierController,
     MerchantDropshipController,
     AdminSuppliersController,
     ExternalStoresController,
+    StoreIntegrationsController,
     CommerceAiController,
     SettlementController,
     SupplierCatalogueController,
@@ -67,6 +75,8 @@ import {
   providers: [
     CommerceService,
     ExternalStoresService,
+    ShopifyClient,
+    WooCommerceClient,
     SettlementService,
     CatalogueService,
     OrderCasesService,

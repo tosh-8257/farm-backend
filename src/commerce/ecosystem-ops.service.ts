@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { haversineKm, validLatLng } from '../maps/maps-config';
 import { PrismaService } from '../database/prisma.service';
 import { cargoTransition } from '../cargo/cargo.service';
 import { resolveEscrowWalletId } from './escrow-pay.service';
@@ -28,15 +29,21 @@ export class EcosystemOpsService {
     });
     if (!shipment) throw new NotFoundException('Shipment not found');
     if (!cargoTransition(shipment.status, status))
-      throw new BadRequestException(`Cannot move ${shipment.status} to ${status}`);
+      throw new BadRequestException(
+        `Cannot move ${shipment.status} to ${status}`,
+      );
     if (status === 'cancelled') return this.refundShipment(shipment);
-    const title =
-      status === 'picked_up' ? 'Pickup update' : 'Shipment update';
+    const title = status === 'picked_up' ? 'Pickup update' : 'Shipment update';
     const body =
       status === 'picked_up'
         ? 'A shipment was picked up.'
         : 'A shipment is in transit.';
-    await this.notify?.once(userId, `shipment:${shipmentId}:${status}`, title, body);
+    await this.notify?.once(
+      userId,
+      `shipment:${shipmentId}:${status}`,
+      title,
+      body,
+    );
     const updated = await this.prisma.cargo_shipments.update({
       where: { id: shipment.id },
       data: {
@@ -58,7 +65,11 @@ export class EcosystemOpsService {
     return { data: rows, meta: { page, limit: PAGE } };
   }
 
-  async decideOffer(userId: string, jobId: string, decision: 'accepted' | 'rejected') {
+  async decideOffer(
+    userId: string,
+    jobId: string,
+    decision: 'accepted' | 'rejected',
+  ) {
     const partner = await this.own(userId);
     const job = await this.prisma.delivery_jobs.findUnique({
       where: { id: jobId },
@@ -73,7 +84,9 @@ export class EcosystemOpsService {
         where: { id: jobId },
         data: { status: 'open' },
       });
-      await this.prisma.delivery_assignments.delete({ where: { job_id: jobId } });
+      await this.prisma.delivery_assignments.delete({
+        where: { job_id: jobId },
+      });
       return { data: { status: 'rejected' } };
     }
     return { data: { status: 'accepted' } };
@@ -130,12 +143,16 @@ export class EcosystemOpsService {
   async locate(userId: string, lat: number, lng: number) {
     const partner = await this.own(userId);
     if (!partner.online)
-      throw new ForbiddenException('Location is recorded only while you are available');
+      throw new ForbiddenException(
+        'Location is recorded only while you are available',
+      );
     const job = await this.prisma.delivery_jobs.findFirst({
       where: { status: 'assigned', assignment: { partner_id: partner.id } },
     });
     if (!job)
-      throw new ForbiddenException('Location is recorded only on an active job');
+      throw new ForbiddenException(
+        'Location is recorded only on an active job',
+      );
     const row = await this.prisma.partner_locations.create({
       data: { partner_id: partner.id, job_id: job.id, lat, lng },
     });
@@ -157,11 +174,13 @@ export class EcosystemOpsService {
       include: { vehicles: true },
     });
     const weight = Number(shipment.weight_kg);
-    const fit = partners.find(
+    const eligible = partners.filter(
       (p) =>
         (!p.document_expires_at || p.document_expires_at > new Date()) &&
         p.vehicles.some((v) => Number(v.capacity_kg) >= weight),
     );
+    const ranked = await this.rankByDistance(eligible, shipment);
+    const fit = ranked[0]?.partner;
     if (!fit) throw new NotFoundException('No partner matches capacity');
     const claim = await this.prisma.delivery_jobs.updateMany({
       where: { id: job.id, status: 'open' },
@@ -171,12 +190,67 @@ export class EcosystemOpsService {
     const assignment = await this.prisma.delivery_assignments.create({
       data: { job_id: job.id, partner_id: fit.id },
     });
-    return { data: { assignment_id: assignment.id, partner_id: fit.id, maps: false } };
+    return {
+      data: {
+        assignment_id: assignment.id,
+        partner_id: fit.id,
+        maps: ranked[0].distanceKm != null,
+        distance_km: ranked[0].distanceKm,
+      },
+    };
+  }
+
+  /**
+   * Nearest first, by each partner's last shared position to the pickup point.
+   * Partners with no position keep their original order after the rest.
+   * Without pickup coordinates the order is unchanged.
+   */
+  private async rankByDistance<T extends { id: string }>(
+    partners: T[],
+    shipment: { pickup_lat?: unknown; pickup_lng?: unknown },
+  ): Promise<{ partner: T; distanceKm: number | null }[]> {
+    const pickup =
+      shipment.pickup_lat != null && shipment.pickup_lng != null
+        ? { lat: Number(shipment.pickup_lat), lng: Number(shipment.pickup_lng) }
+        : null;
+    if (!pickup || !validLatLng(pickup) || partners.length < 1)
+      return partners.map((partner) => ({ partner, distanceKm: null }));
+    const rows = await this.prisma.partner_locations.findMany({
+      where: { partner_id: { in: partners.map((p) => p.id) } },
+      orderBy: { recorded_at: 'desc' },
+      distinct: ['partner_id'],
+    });
+    const last = new Map(rows.map((r) => [r.partner_id, r]));
+    return partners
+      .map((partner, index) => {
+        const at = last.get(partner.id);
+        const distanceKm = at
+          ? Math.round(
+              haversineKm(pickup, {
+                lat: Number(at.lat),
+                lng: Number(at.lng),
+              }) * 10,
+            ) / 10
+          : null;
+        return { partner, distanceKm, index };
+      })
+      .sort((a, b) =>
+        a.distanceKm == null && b.distanceKm == null
+          ? a.index - b.index
+          : a.distanceKm == null
+            ? 1
+            : b.distanceKm == null
+              ? -1
+              : a.distanceKm - b.distanceKm,
+      )
+      .map(({ partner, distanceKm }) => ({ partner, distanceKm }));
   }
 
   async setCommission(bps: number) {
     if (!Number.isInteger(bps) || bps < 0 || bps > 10_000)
-      throw new BadRequestException('Commission must be 0 to 10000 basis points');
+      throw new BadRequestException(
+        'Commission must be 0 to 10000 basis points',
+      );
     const row = await this.prisma.commerce_settings.upsert({
       where: { id: 1 },
       create: { id: 1, commission_bps: bps },
@@ -197,7 +271,10 @@ export class EcosystemOpsService {
     });
     if (!merchant) throw new NotFoundException('Merchant not found');
     const orders = await this.prisma.sales_orders.findMany({
-      where: { merchant_id: merchant.id, status: { in: ['paid', 'fulfilled', 'forwarded', 'accepted'] } },
+      where: {
+        merchant_id: merchant.id,
+        status: { in: ['paid', 'fulfilled', 'forwarded', 'accepted'] },
+      },
       orderBy: { created_at: 'desc' },
       take: 50,
     });
@@ -218,7 +295,9 @@ export class EcosystemOpsService {
     if (!supplierId) throw new BadRequestException('supplierId is required');
     this.score(score);
     const row = await this.prisma.supplier_ratings.upsert({
-      where: { supplier_id_user_id: { supplier_id: supplierId, user_id: userId } },
+      where: {
+        supplier_id_user_id: { supplier_id: supplierId, user_id: userId },
+      },
       create: { supplier_id: supplierId, user_id: userId, score },
       update: { score },
     });
@@ -311,7 +390,9 @@ export class EcosystemOpsService {
       where: { id: shipment.id },
       data: {
         status: 'cancelled',
-        events: { create: { status: 'cancelled', note: 'Cancelled by the customer' } },
+        events: {
+          create: { status: 'cancelled', note: 'Cancelled by the customer' },
+        },
       },
     });
     if (!shipment.payment_transaction_id)
@@ -326,7 +407,8 @@ export class EcosystemOpsService {
     const existing = await this.prisma.transactions.findUnique({
       where: { transaction_reference: reference },
     });
-    if (existing) return { data: { status: 'cancelled', refunded: true, replayed: true } };
+    if (existing)
+      return { data: { status: 'cancelled', refunded: true, replayed: true } };
     const amount = Number(payment.amount);
     await this.prisma.$transaction(async (tx) => {
       const debited = await tx.$executeRaw`
