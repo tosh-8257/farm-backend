@@ -4,6 +4,8 @@ import {
   FARM_DECIMALS,
   USDC_DECIMALS,
 } from '../../chain-wallet/chain-config';
+import { createHash } from 'crypto';
+import { roleScheme, signerFromMnemonic } from '../../chain-wallet/signer';
 
 type Env = Record<string, string | undefined>;
 
@@ -188,6 +190,14 @@ export function onchainWithdrawReadiness(env: Env = process.env) {
     'ONCHAIN_WITHDRAW_HOT_ADDRESS',
     'ONCHAIN_WITHDRAW_HOT_MNEMONIC',
   ].filter((k) => !has(k));
+  const rateMissing = (a: 'ALGO' | 'USDC') =>
+    a === 'ALGO' ? chain.algoConversion.missing : chain.conversion.missing;
+  const rates = Object.fromEntries(
+    (['ALGO', 'USDC'] as const).map((a) => [
+      a,
+      { configured: rateMissing(a).length === 0, missing: rateMissing(a) },
+    ]),
+  );
   return {
     enabled: c.enabled,
     flag: c.flag,
@@ -205,6 +215,48 @@ export function onchainWithdrawReadiness(env: Env = process.env) {
       ...(has('FARM_RESERVE_MNEMONIC') ? [] : ['FARM_RESERVE_MNEMONIC']),
     ],
     missing_optional: optional,
+    hot_wallet: hotWalletReadiness(env),
+    rates,
     problems: c.problems,
+  };
+}
+
+let hotCache: { key: string; address: string | null } | null = null;
+
+/**
+ * ALGO/USDC payout wallet. Reports the PUBLIC address and whether the
+ * configured mnemonic derives to it (with ONCHAIN_WITHDRAW_HOT_KEY_SCHEME or
+ * the default scheme). The mnemonic itself is never returned or logged.
+ */
+export function hotWalletReadiness(env: Env = process.env) {
+  const mnemonic = env.ONCHAIN_WITHDRAW_HOT_MNEMONIC?.trim() ?? '';
+  const address = env.ONCHAIN_WITHDRAW_HOT_ADDRESS?.trim() || null;
+  const scheme = roleScheme('ONCHAIN_WITHDRAW_HOT', env);
+  if (!mnemonic)
+    return {
+      configured: false,
+      address,
+      scheme,
+      matches: null as boolean | null,
+    };
+  const key = createHash('sha256')
+    .update(`${scheme}:${mnemonic}`)
+    .digest('hex');
+  if (hotCache?.key !== key) {
+    let derived: string | null;
+    try {
+      const s = signerFromMnemonic(mnemonic, scheme);
+      derived = s.address;
+      s.wipe();
+    } catch {
+      derived = null;
+    }
+    hotCache = { key, address: derived };
+  }
+  return {
+    configured: true,
+    address,
+    scheme,
+    matches: !!address && hotCache.address === address,
   };
 }
