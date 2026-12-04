@@ -111,3 +111,35 @@ describe('business team invites', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 });
+
+describe('business team list through the response wrapper', () => {
+  it('puts pending invites in meta so the app can show them', async () => {
+    const invite = {
+      id: 'inv-9',
+      phone: '+254712345678',
+      role: 'finance',
+      status: 'pending',
+      user_id: null,
+      expires_at: new Date(Date.now() + 86_400_000),
+      created_at: new Date(),
+    };
+    const prisma: any = {
+      users: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'owner-1' }),
+      },
+      business_members: { findMany: jest.fn().mockResolvedValue([]) },
+      business_invites: { findMany: jest.fn().mockResolvedValue([invite]) },
+    };
+    const access = {
+      resolve: jest.fn().mockResolvedValue({
+        role: 'owner',
+        business: { id: 'biz-1', owner_user_id: 'owner-1' },
+      }),
+    };
+    const svc = new BusinessTeamService(prisma, access as any, {} as any);
+    const out = await svc.list('owner-1');
+    expect(out.meta.invites).toHaveLength(1);
+    expect(out.meta.invites[0].id).toBe('inv-9');
+    expect(out.meta.my_role).toBe('owner');
+  });
+});

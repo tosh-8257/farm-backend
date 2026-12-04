@@ -145,18 +145,22 @@ export class ExternalStoresService {
         ]),
       ),
     );
+    const flags = {
+      shopify: storeEnabled('shopify'),
+      woocommerce: storeEnabled('woocommerce'),
+      shopify_configured: shopifyConfig().configured,
+      woocommerce_configured: wooConfig().configured,
+    };
+    // The global response wrapper keeps only data, message and meta, so the
+    // app reads the switches from meta.flags.
     return {
       data: rows.map((row, i) => ({
         ...publicConnection(row),
         products: counts[i][0],
         orders: counts[i][1],
       })),
-      flags: {
-        shopify: storeEnabled('shopify'),
-        woocommerce: storeEnabled('woocommerce'),
-        shopify_configured: shopifyConfig().configured,
-        woocommerce_configured: wooConfig().configured,
-      },
+      flags,
+      meta: { flags },
     };
   }
 
@@ -907,13 +911,12 @@ export class ExternalStoresService {
         oauth_nonce: null,
       },
     });
-    return {
-      data: { status: 'disconnected' },
-      note:
-        row.platform === 'shopify'
-          ? 'Also remove the FARM app in your Shopify admin under Settings > Apps.'
-          : 'Also delete the FARM key and webhook in WooCommerce > Settings > Advanced.',
-    };
+    const note =
+      row.platform === 'shopify'
+        ? 'Also remove the FARM app in your Shopify admin under Settings > Apps.'
+        : 'Also delete the FARM key and webhook in WooCommerce > Settings > Advanced.';
+    // meta survives the global response wrapper; a top-level note does not.
+    return { data: { status: 'disconnected' }, note, meta: { note } };
   }
 
   /**
