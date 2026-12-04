@@ -9,7 +9,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsNumber, IsString, Min, MinLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  MinLength,
+} from 'class-validator';
 import { JwtGuard } from '../common/guards/jwt.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -22,6 +29,8 @@ class RateDto {
   @IsString() @MinLength(1) toZone!: string;
   @IsNumber() @Min(0) baseFeeFarm!: number;
   @IsNumber() @Min(0) perKgFarm!: number;
+  /** Optional. Charged per road km only when the quote has a Mapbox route. */
+  @IsOptional() @IsNumber() @Min(0) perKmFarm?: number;
 }
 class SplitDto {
   @IsNumber() farmShareBps!: number;

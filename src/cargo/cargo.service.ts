@@ -9,6 +9,13 @@ import { money } from '../commerce/order-rules';
 import { resolveEscrowWalletId } from '../commerce/escrow-pay.service';
 import { EcosystemNotifyService } from '../notifications/ecosystem-notify.service';
 import { listQuery } from '../commerce/list-query';
+import { MapboxService, Route } from '../maps/mapbox.service';
+import { LatLng, validLatLng } from '../maps/maps-config';
+
+export interface CargoPoints {
+  pickup?: Partial<LatLng> | null;
+  delivery?: Partial<LatLng> | null;
+}
 
 const NEXT: Record<string, string[]> = {
   quoted: ['booked', 'cancelled'],
@@ -25,38 +32,74 @@ export function cargoTransition(from: string, to: string) {
 }
 
 /**
- * Quotes come only from cargo_rates rows. There is no maps call and no
- * invented ETA. A route with no active band is unsupported.
+ * Quotes come only from cargo_rates rows. When both map points are given and
+ * Mapbox is on, the road distance and ETA come from a Mapbox route, and a
+ * rate with per_km_farm adds a distance charge. Nothing is invented: without
+ * a route, eta and distance stay null. A route with no active band is
+ * unsupported.
  */
 @Injectable()
 export class CargoService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly notify?: EcosystemNotifyService,
+    @Optional() private readonly maps?: MapboxService,
   ) {}
 
-  async quote(fromZone: string, toZone: string, weightKg: number) {
-    if (!(weightKg > 0)) throw new BadRequestException('Weight must be positive');
+  /** Mapbox road route, or null when maps are off, points are missing or the call fails. */
+  async routeFor(points?: CargoPoints) {
+    if (!points || !validLatLng(points.pickup) || !validLatLng(points.delivery))
+      return null;
+    if (!this.maps?.enabled) return null;
+    try {
+      return await this.maps.route(points.pickup, points.delivery);
+    } catch {
+      return null;
+    }
+  }
+
+  async quote(
+    fromZone: string,
+    toZone: string,
+    weightKg: number,
+    points?: CargoPoints,
+    /** Route already fetched by the caller. Booking passes the quote's route so the price cannot drift. */
+    presetRoute?: Route | null,
+  ) {
+    if (!(weightKg > 0))
+      throw new BadRequestException('Weight must be positive');
     const from = fromZone.trim().toLowerCase();
     const to = toZone.trim().toLowerCase();
     const rates = await this.prisma.cargo_rates.findMany({
       where: { from_zone: from, to_zone: to, active: true },
     });
     const split = await this.split();
+    const route =
+      presetRoute !== undefined ? presetRoute : await this.routeFor(points);
+    const mapsPart = {
+      eta: route ? route.duration_minutes : null,
+      eta_minutes: route ? route.duration_minutes : null,
+      distance_km: route ? route.distance_km : null,
+      maps_verified: Boolean(route),
+    };
     const priced = rates.find(
       (row) => row.base_fee_farm != null || row.per_kg_farm != null,
     );
     if (priced) {
       const base = Number(priced.base_fee_farm ?? 0);
       const perKg = Number(priced.per_kg_farm ?? 0);
+      const perKm = route ? Number(priced.per_km_farm ?? 0) : 0;
+      const distanceCharge = route ? perKm * route.distance_km : 0;
       return {
         from_zone: priced.from_zone,
         to_zone: priced.to_zone,
         weight_kg: weightKg,
-        price_farm: money(base + perKg * weightKg),
-        pricing: 'base_plus_kg' as const,
-        eta: null,
-        maps_verified: false as const,
+        price_farm: money(base + perKg * weightKg + distanceCharge),
+        pricing:
+          distanceCharge > 0
+            ? ('base_plus_kg_plus_km' as const)
+            : ('base_plus_kg' as const),
+        ...mapsPart,
         farm_share_bps: split.farm,
         partner_share_bps: split.partner,
       };
@@ -74,8 +117,7 @@ export class CargoService {
       weight_kg: weightKg,
       price_farm: Number(rate.price_farm),
       pricing: 'legacy_band' as const,
-      eta: null,
-      maps_verified: false as const,
+      ...mapsPart,
       farm_share_bps: split.farm,
       partner_share_bps: split.partner,
     };
@@ -102,6 +144,8 @@ export class CargoService {
       pickupAddress?: string;
       deliveryAddress?: string;
       orderId?: string;
+      points?: CargoPoints;
+      route?: Route | null;
     },
   ) {
     const existing = await this.prisma.cargo_shipments.findUnique({
@@ -113,7 +157,13 @@ export class CargoService {
       },
     });
     if (existing) return { replayed: true, shipment: existing };
-    const quote = await this.quote(input.fromZone, input.toZone, input.weightKg);
+    const quote = await this.quote(
+      input.fromZone,
+      input.toZone,
+      input.weightKg,
+      input.points,
+      input.route,
+    );
     const payment = await this.prisma.transactions.findUnique({
       where: { id: input.transactionId },
     });
@@ -150,10 +200,16 @@ export class CargoService {
         order_id: input.orderId ?? null,
         pickup_address: this.address(input.pickupAddress),
         delivery_address: this.address(input.deliveryAddress),
+        ...this.pointColumns(input.points),
+        distance_km: quote.distance_km,
+        eta_minutes: quote.eta_minutes,
         farm_share_bps: quote.farm_share_bps,
         partner_share_bps: quote.partner_share_bps,
         events: {
-          create: [{ status: 'quoted', note: 'Quote accepted' }, { status: 'booked' }],
+          create: [
+            { status: 'quoted', note: 'Quote accepted' },
+            { status: 'booked' },
+          ],
         },
       },
     });
@@ -172,7 +228,12 @@ export class CargoService {
    */
   async listMine(
     userId: string,
-    query: { page?: string; limit?: string; sort?: string; status?: string } = {},
+    query: {
+      page?: string;
+      limit?: string;
+      sort?: string;
+      status?: string;
+    } = {},
   ) {
     const list = listQuery(query);
     const rows = await this.prisma.cargo_shipments.findMany({
@@ -212,8 +273,63 @@ export class CargoService {
         delivery_address: body.data.delivery_address,
         payment_transaction_id: body.data.payment_transaction_id,
         status: body.data.status,
-        eta: null,
-        maps_verified: false as const,
+        eta: body.data.eta,
+        distance_km: body.data.distance_km,
+        maps_verified: body.data.maps_verified,
+      },
+    };
+  }
+
+  private pointColumns(points?: CargoPoints) {
+    const p = validLatLng(points?.pickup) ? points.pickup : null;
+    const d = validLatLng(points?.delivery) ? points.delivery : null;
+    return {
+      pickup_lat: p?.lat ?? null,
+      pickup_lng: p?.lng ?? null,
+      delivery_lat: d?.lat ?? null,
+      delivery_lng: d?.lng ?? null,
+    };
+  }
+
+  /**
+   * Latest courier position for the owner's shipment. Positions exist only
+   * while an assigned partner is online and sharing location.
+   */
+  async tracking(userId: string, id: string) {
+    const shipment = await this.prisma.cargo_shipments.findFirst({
+      where: { id, user_id: userId },
+    });
+    if (!shipment) throw new NotFoundException('Shipment not found');
+    const job = await this.prisma.delivery_jobs.findUnique({
+      where: { shipment_id: shipment.id },
+    });
+    const last = job
+      ? await this.prisma.partner_locations.findFirst({
+          where: { job_id: job.id },
+          orderBy: { recorded_at: 'desc' },
+        })
+      : null;
+    const pt = (lat: unknown, lng: unknown) =>
+      lat == null || lng == null
+        ? null
+        : { lat: Number(lat), lng: Number(lng) };
+    return {
+      data: {
+        shipment_id: shipment.id,
+        status: shipment.status,
+        job_status: job?.status ?? null,
+        pickup: pt(shipment.pickup_lat, shipment.pickup_lng),
+        delivery: pt(shipment.delivery_lat, shipment.delivery_lng),
+        courier: last
+          ? {
+              lat: Number(last.lat),
+              lng: Number(last.lng),
+              recorded_at: last.recorded_at,
+            }
+          : null,
+        distance_km:
+          shipment.distance_km == null ? null : Number(shipment.distance_km),
+        eta_minutes: shipment.eta_minutes ?? null,
       },
     };
   }
@@ -222,7 +338,9 @@ export class CargoService {
     if (raw == null || raw.trim() === '') return null;
     const value = raw.trim();
     if (value.length < 3 || value.length > 300)
-      throw new BadRequestException('Address must be between 3 and 300 characters');
+      throw new BadRequestException(
+        'Address must be between 3 and 300 characters',
+      );
     return value;
   }
 
@@ -236,8 +354,18 @@ export class CargoService {
     payment_transaction_id: string | null;
     pickup_address?: string | null;
     delivery_address?: string | null;
+    pickup_lat?: unknown;
+    pickup_lng?: unknown;
+    delivery_lat?: unknown;
+    delivery_lng?: unknown;
+    distance_km?: unknown;
+    eta_minutes?: number | null;
     events?: { status: string; note: string | null; created_at: Date }[];
   }) {
+    const pt = (lat: unknown, lng: unknown) =>
+      lat == null || lng == null
+        ? null
+        : { lat: Number(lat), lng: Number(lng) };
     return {
       id: row.id,
       from_zone: row.from_zone,
@@ -248,8 +376,11 @@ export class CargoService {
       payment_transaction_id: row.payment_transaction_id,
       pickup_address: row.pickup_address ?? null,
       delivery_address: row.delivery_address ?? null,
-      eta: null,
-      maps_verified: false as const,
+      pickup_point: pt(row.pickup_lat, row.pickup_lng),
+      delivery_point: pt(row.delivery_lat, row.delivery_lng),
+      distance_km: row.distance_km == null ? null : Number(row.distance_km),
+      eta: row.eta_minutes ?? null,
+      maps_verified: row.distance_km != null,
       timeline: (row.events ?? []).map((event) => ({
         status: event.status,
         note: event.note,

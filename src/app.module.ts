@@ -60,6 +60,7 @@ import { CargoModule } from './cargo/cargo.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { PayoutModule } from './payouts/payout.module';
 import { LipaNaFarmModule } from './lipa-na-farm/lipa-na-farm.module';
+import { MapsModule } from './maps/maps.module';
 import { ExpiryTasksService } from './common/tasks/expiry-tasks.service';
 import { IvorypayRetiredMiddleware } from './common/middleware/ivorypay-retired.middleware';
 import { IdempotencyMiddleware } from './common/middleware/idempotency.middleware';
@@ -142,6 +143,7 @@ import { IdempotencyMiddleware } from './common/middleware/idempotency.middlewar
     TravelModule,
     PlatformModule,
     CommerceModule,
+    MapsModule,
     CargoModule,
     DispatchModule,
     PayoutModule,

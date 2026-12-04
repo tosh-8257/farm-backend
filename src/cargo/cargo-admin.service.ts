@@ -41,13 +41,18 @@ export class CargoAdminService {
       toZone: string;
       baseFeeFarm: number;
       perKgFarm: number;
+      perKmFarm?: number;
     },
   ) {
     const fromZone = input.fromZone.trim().toLowerCase();
     const toZone = input.toZone.trim().toLowerCase();
     if (!fromZone || !toZone)
       throw new BadRequestException('Both zones are required');
-    if (input.baseFeeFarm < 0 || input.perKgFarm < 0)
+    if (
+      input.baseFeeFarm < 0 ||
+      input.perKgFarm < 0 ||
+      (input.perKmFarm ?? 0) < 0
+    )
       throw new BadRequestException('Rates cannot be negative');
     if (input.baseFeeFarm === 0 && input.perKgFarm === 0)
       throw new BadRequestException('Set a base fee or a per-kilogram rate');
@@ -67,6 +72,7 @@ export class CargoAdminService {
         price_farm: input.baseFeeFarm,
         base_fee_farm: input.baseFeeFarm,
         per_kg_farm: input.perKgFarm,
+        per_km_farm: input.perKmFarm ?? null,
         active: true,
       },
     });
@@ -80,6 +86,7 @@ export class CargoAdminService {
         toZone,
         baseFeeFarm: input.baseFeeFarm,
         perKgFarm: input.perKgFarm,
+        perKmFarm: input.perKmFarm ?? null,
       },
       status: 'success',
     });
