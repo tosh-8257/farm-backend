@@ -3039,3 +3039,52 @@ model lipa_recipients {
   @@unique([user_id, kind, destination, account_reference])
   @@index([user_id, last_used_at(sort: Desc)])
 }
+
+/// On-chain withdrawals (ALGO, FARM, USDC on Algorand) replacing NOWPayments
+/// crypto payouts. One row per Withdrawal (same reference). The txId and
+/// lastValid are stored BEFORE broadcast, so a retry first asks the chain and
+/// never sends twice. Gated by ONCHAIN_WITHDRAWALS_ENABLED.
+model onchain_withdrawals {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reference          String    @unique @db.VarChar(64)
+  user_id            String    @db.Uuid
+  /// Set for business payouts (funded from this business wallet).
+  business_id        String?   @db.Uuid
+  business_wallet_id String?   @db.Uuid
+  actor_user_id      String?   @db.Uuid
+  idempotency_key    String    @db.VarChar(160)
+  request_hash       String    @db.VarChar(64)
+  network            String    @db.VarChar(20)
+  /// ALGO | FARM | USDC
+  asset              String    @db.VarChar(10)
+  asset_id           BigInt
+  decimals           Int
+  to_address         String    @db.VarChar(64)
+  amount_farm        Decimal   @db.Decimal(30, 8)
+  fee_farm           Decimal   @db.Decimal(30, 8)
+  settlement_farm    Decimal   @db.Decimal(30, 8)
+  /// KSh per 1 asset used for the quote (1 for FARM).
+  rate_kes           Decimal   @db.Decimal(20, 8)
+  rate_source        String?   @db.VarChar(255)
+  asset_units        BigInt
+  /// reserve | hot | funder
+  source_role        String    @db.VarChar(20)
+  from_address       String    @db.VarChar(64)
+  /// queued | sending | submitted | confirmed | failed
+  status             String    @default("queued") @db.VarChar(20)
+  tx_id              String?   @unique @db.VarChar(64)
+  last_valid         BigInt?
+  confirmed_round    BigInt?
+  attempts           Int       @default(0)
+  last_error         String?
+  next_attempt_at    DateTime  @default(now()) @db.Timestamptz(6)
+  submitted_at       DateTime? @db.Timestamptz(6)
+  confirmed_at       DateTime? @db.Timestamptz(6)
+  refunded_at        DateTime? @db.Timestamptz(6)
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([user_id, idempotency_key])
+  @@index([status, next_attempt_at])
+  @@index([created_at])
+}

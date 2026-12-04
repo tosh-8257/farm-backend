@@ -28,6 +28,7 @@ function createFakeDb(initialBalance: number) {
   const withdrawals: any[] = [];
   const transactions: any[] = [];
   const ledger: any[] = [];
+  const payoutLookups: string[] = [];
   const tick = () => new Promise((r) => setImmediate(r));
 
   const makeClient = (undo: Array<() => void>) => {
@@ -113,9 +114,11 @@ function createFakeDb(initialBalance: number) {
               w.status !== 'FAILED' &&
               (typeof where.method === 'string'
                 ? w.method === where.method
-                : where.method?.not
-                  ? w.method !== where.method.not
-                  : true),
+                : where.method?.notIn
+                  ? !where.method.notIn.includes(w.method)
+                  : where.method?.not
+                    ? w.method !== where.method.not
+                    : true),
           );
           return {
             _count: { _all: rows.length },
@@ -156,6 +159,12 @@ function createFakeDb(initialBalance: number) {
         create: async ({ data }: any) => (ledger.push(data), data),
         findFirst: async () => null,
       },
+      business_api_payouts: {
+        findFirst: async ({ where }: any) => {
+          payoutLookups.push(where.withdrawal_reference);
+          return null;
+        },
+      },
     };
     return client;
   };
@@ -177,6 +186,7 @@ function createFakeDb(initialBalance: number) {
     withdrawals,
     transactions,
     ledger,
+    payoutLookups,
   };
 }
 
@@ -193,14 +203,50 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
       pin: '1234',
       phoneNumber: '+254700000000',
     }) as any;
-  const crypto = (amount: number) =>
-    ({
-      method: 'CRYPTO',
+  /**
+   * NOWPayments crypto withdrawals can no longer be created (410). Payouts
+   * created before the switch are still drained, so these tests seed one.
+   */
+  const seedNowpayments = (amount: number) => {
+    const reference = `np-ref-${db.withdrawals.length + 1}`;
+    db.wallet.locked_balance += amount;
+    db.withdrawals.push({
+      id: `wd-${db.withdrawals.length + 1}`,
+      reference,
+      userId: 'user-1',
       amount,
-      pin: '1234',
-      cryptoAddress: 'bc1qvalidaddress',
-      cryptoAsset: 'btc',
-    }) as any;
+      fee: amount * 0.015,
+      settlement: amount * 0.985,
+      total: amount,
+      currency: 'FARM',
+      method: 'CRYPTO',
+      status: 'PENDING',
+      createdAt: new Date(),
+    });
+    db.transactions.push({
+      id: `tx-${db.transactions.length + 1}`,
+      transaction_reference: reference,
+      sender_wallet_id: 'w-user',
+      transaction_type: 'withdrawal',
+      status: 'pending',
+      amount,
+      fee: amount * 0.015,
+      net_amount: amount * 0.985,
+      metadata: {
+        provider: 'nowpayments',
+        method: 'CRYPTO',
+        user_id: 'user-1',
+        reference,
+        nowpayments_currency: 'btc',
+        nowpayments_address: 'bc1qvalidaddress',
+        nowpayments_payout_amount: 0.001,
+        nowpayments_payout_status: 'queued',
+        payout_approval_status: 'pending',
+        amount_farm: amount,
+      },
+    });
+    return { reference };
+  };
 
   async function build(balance: number) {
     db = createFakeDb(balance);
@@ -269,33 +315,37 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
     delete process.env.CRYPTO_WITHDRAWAL_MAX_USD;
   });
 
-  it('crypto uses its own USD daily cap and is exempt from the FARM cap', async () => {
+  it('new NOWPayments crypto withdrawals are refused with 410 and lock nothing', async () => {
+    await build(10_000);
+    await expect(
+      service.createWithdrawal('user-1', {
+        method: 'CRYPTO',
+        amount: 500,
+        pin: '1234',
+        cryptoAddress: 'bc1qvalidaddress',
+        cryptoAsset: 'btc',
+      } as any),
+    ).rejects.toThrow(/retired/);
+    expect(db.wallet.locked_balance).toBe(0);
+    expect(db.withdrawals).toHaveLength(0);
+    expect(nowpayments.createPayout).not.toHaveBeenCalled();
+  });
+
+  it('the fiat FARM daily cap ignores ONCHAIN and legacy crypto withdrawals', async () => {
     await build(100_000);
-    jest.spyOn(service, 'submitNowpaymentsPayout').mockResolvedValue({} as any);
     jest
       .spyOn(service as any, 'processWithdrawal')
       .mockResolvedValue(undefined);
     process.env.WITHDRAWAL_DAILY_MAX_COUNT = '0';
-    process.env.WITHDRAWAL_DAILY_MAX_AMOUNT = '3000'; // FARM, fiat only
-    process.env.CRYPTO_WITHDRAWAL_DAILY_MAX_USD = '50'; // rate 0.01 => 5,000 FARM
-    process.env.CRYPTO_WITHDRAWAL_MAX_USD = '35'; // per withdrawal
-    await expect(
-      service.createNowpaymentsCryptoWithdrawal('user-1', crypto(4_000)),
-    ).rejects.toThrow(/Maximum crypto withdrawal is USD 35 per withdrawal/);
-    expect(db.wallet.locked_balance).toBe(0);
-    // 3,000 FARM = USD 30: above the FARM cap but crypto is exempt
-    await service.createNowpaymentsCryptoWithdrawal('user-1', crypto(3_000));
-    // another USD 30 would exceed USD 50
-    await expect(
-      service.createNowpaymentsCryptoWithdrawal('user-1', crypto(3_000)),
-    ).rejects.toThrow(/Daily crypto withdrawal limit is USD 50/);
-    expect(db.wallet.locked_balance).toBe(3_000);
-    // fiat FARM cap ignores the crypto withdrawal
+    process.env.WITHDRAWAL_DAILY_MAX_AMOUNT = '3000';
+    db.withdrawals.push(
+      { userId: 'user-1', method: 'ONCHAIN', status: 'PENDING', amount: 5_000 },
+      { userId: 'user-1', method: 'CRYPTO', status: 'PENDING', amount: 5_000 },
+    );
     await service.createWithdrawal('user-1', fiat(2_000));
     await expect(
       service.createWithdrawal('user-1', fiat(1_500)),
     ).rejects.toThrow(/Daily withdrawal amount limit/);
-    expect(db.wallet.locked_balance).toBe(5_000);
   });
 
   it('crypto caps default to USD 100,000 per withdrawal and USD 1,000,000 per day', async () => {
@@ -322,33 +372,6 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
     expect(db.wallet.locked_balance).toBeLessThanOrEqual(db.wallet.balance);
     expect(db.withdrawals).toHaveLength(3);
     expect(payout).toHaveBeenCalledTimes(3); // only successfully locked requests auto-pay
-  });
-
-  it('concurrent automatic crypto withdrawals can never lock more than the balance', async () => {
-    await build(1_000);
-    process.env.WITHDRAWAL_DAILY_MAX_COUNT = '0';
-    const submit = jest
-      .spyOn(service, 'submitNowpaymentsPayout')
-      .mockResolvedValue({} as any);
-    const results = await Promise.allSettled(
-      Array.from({ length: 5 }, () =>
-        service.createNowpaymentsCryptoWithdrawal('user-1', crypto(400)),
-      ),
-    );
-    await flush();
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
-    expect(db.wallet.locked_balance).toBe(800);
-    expect(submit).toHaveBeenCalledTimes(2);
-  });
-
-  it('rejects an invalid crypto address before locking any funds', async () => {
-    await build(1_000);
-    nowpayments.validatePayoutAddress.mockResolvedValue(false);
-    await expect(
-      service.createNowpaymentsCryptoWithdrawal('user-1', crypto(400)),
-    ).rejects.toThrow(/not a valid BTC address/);
-    expect(db.wallet.locked_balance).toBe(0);
-    expect(db.withdrawals).toHaveLength(0);
   });
 
   it('enforces daily count and amount limits and releases the lock when exceeded', async () => {
@@ -405,10 +428,7 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
 
   it('auto-submits a crypto payout exactly once even if triggered concurrently', async () => {
     await build(1_000);
-    const { reference } = await service.createNowpaymentsCryptoWithdrawal(
-      'user-1',
-      crypto(400),
-    );
+    const { reference } = seedNowpayments(400);
     await Promise.allSettled([
       service.submitNowpaymentsPayout(reference, 'system:auto'),
       service.submitNowpaymentsPayout(reference, 'admin-1'),
@@ -424,11 +444,8 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
   it('auto-verifies the payout when a NOWPayments 2FA secret is configured', async () => {
     await build(1_000);
     nowpayments.generatePayoutVerificationCode.mockReturnValue('123456');
-    jest.spyOn(service, 'submitNowpaymentsPayout'); // real
-    const { reference } = await service.createNowpaymentsCryptoWithdrawal(
-      'user-1',
-      crypto(400),
-    );
+    const { reference } = seedNowpayments(400);
+    await service.submitNowpaymentsPayout(reference, 'system:auto');
     await flush();
     expect(nowpayments.verifyPayout).toHaveBeenCalledWith(
       'np-batch-1',
@@ -443,14 +460,7 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
   it('never re-submits a payout whose outcome is unknown; it looks it up instead', async () => {
     await build(1_000);
     nowpayments.createPayout.mockRejectedValueOnce(new Error('timeout'));
-    jest
-      .spyOn(service, 'submitNowpaymentsPayout')
-      .mockResolvedValueOnce({} as any);
-    const { reference } = await service.createNowpaymentsCryptoWithdrawal(
-      'user-1',
-      crypto(400),
-    );
-    await flush();
+    const { reference } = seedNowpayments(400);
     await expect(
       service.submitNowpaymentsPayout(reference, 'system:auto'),
     ).rejects.toThrow(/not yet known/);
@@ -477,10 +487,8 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
 
   it('reconciler finalizes a payout from getPayout when the IPN was missed', async () => {
     await build(1_000);
-    const { reference } = await service.createNowpaymentsCryptoWithdrawal(
-      'user-1',
-      crypto(400),
-    );
+    const { reference } = seedNowpayments(400);
+    await service.submitNowpaymentsPayout(reference, 'system:auto');
     await flush();
     nowpayments.getPayout.mockResolvedValue({ status: 'FINISHED' });
     await service.reconcileNowpaymentsPayouts();
@@ -493,7 +501,8 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
 
   it('refunds a failed payout exactly once even with duplicate IPNs', async () => {
     await build(1_000);
-    await service.createNowpaymentsCryptoWithdrawal('user-1', crypto(400));
+    const { reference } = seedNowpayments(400);
+    await service.submitNowpaymentsPayout(reference, 'system:auto');
     await flush();
     nowpayments.getPayout.mockResolvedValue({ status: 'failed' });
     await Promise.all([
@@ -558,9 +567,35 @@ describe('WithdrawService security (race, idempotency, refunds)', () => {
       service.refundLegacyWithdrawal('fc265c72-legacy', 'super-1'),
     ).rejects.toThrow(/already closed/);
 
-    await service.createNowpaymentsCryptoWithdrawal('user-1', crypto(400));
+    seedNowpayments(400);
     await expect(
       service.refundLegacyWithdrawal(db.withdrawals[1].reference, 'super-1'),
     ).rejects.toThrow(/Only legacy/);
+  });
+
+  it('a failed fiat withdrawal looks for a business payout to return to the business wallet; on-chain ones do not', async () => {
+    await build(1000);
+    const seed = (reference: string, method: string) => {
+      db.wallet.locked_balance += 100;
+      db.withdrawals.push({
+        id: `wd-${reference}`,
+        reference,
+        userId: 'user-1',
+        amount: 100,
+        method,
+        status: 'PROCESSING',
+        createdAt: new Date(),
+      });
+    };
+    seed('fiat-ref-1', 'MOBILE_MONEY');
+    seed('chain-ref-1', 'ONCHAIN');
+    await expect(
+      service.rejectWithdrawal('fiat-ref-1', 'Paystack transfer failed'),
+    ).resolves.toBe(true);
+    await expect(
+      service.rejectWithdrawal('chain-ref-1', 'expired', { onchainSafe: true }),
+    ).resolves.toBe(true);
+    expect(db.payoutLookups).toEqual(['fiat-ref-1']);
+    expect(db.wallet.locked_balance).toBe(0);
   });
 });

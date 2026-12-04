@@ -32,6 +32,7 @@ import {
     FeeTopupService,
     BusinessChainService,
     AlgorandWalletClient,
+    RateService,
   ],
 })
 export class ChainWalletModule {}

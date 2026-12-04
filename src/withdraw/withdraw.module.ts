@@ -11,6 +11,12 @@ import { CurrencyModule } from '../currency/currency.module';
 import { KycGuard } from '../common/guards/kyc.guard';
 import { WebsocketModule } from '../websocket/websocket.module';
 import { NowpaymentsModule } from '../nowpayments/nowpayments.module';
+import { ChainWalletModule } from '../chain-wallet/chain-wallet.module';
+import { OnchainWithdrawService } from './onchain/onchain-withdraw.service';
+import {
+  AdminOnchainWithdrawController,
+  OnchainWithdrawController,
+} from './onchain/onchain-withdraw.controller';
 
 @Module({
   imports: [
@@ -23,9 +29,14 @@ import { NowpaymentsModule } from '../nowpayments/nowpayments.module';
     CurrencyModule,
     WebsocketModule,
     NowpaymentsModule,
+    ChainWalletModule,
   ],
-  controllers: [WithdrawController],
-  providers: [WithdrawService, KycGuard],
-  exports: [WithdrawService],
+  controllers: [
+    WithdrawController,
+    OnchainWithdrawController,
+    AdminOnchainWithdrawController,
+  ],
+  providers: [WithdrawService, OnchainWithdrawService, KycGuard],
+  exports: [WithdrawService, OnchainWithdrawService],
 })
 export class WithdrawModule {}

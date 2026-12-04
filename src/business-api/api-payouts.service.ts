@@ -3,15 +3,18 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PrismaService } from '../database/prisma.service';
 import { WithdrawService } from '../withdraw/withdraw.service';
+import { OnchainWithdrawService } from '../withdraw/onchain/onchain-withdraw.service';
 import { BusinessWebhooksService } from '../business-ops/business-webhooks.service';
 import { ApiPayoutDto } from './business-api.dto';
 import {
   businessWalletEnabled,
   internalMove,
+  returnBusinessPayoutFundingInTx,
   personalWalletOf,
   settlementWalletFor,
 } from '../business-ops/business-wallet';
@@ -31,6 +34,7 @@ export class ApiPayoutsService {
     private readonly prisma: PrismaService,
     private readonly withdraw: WithdrawService,
     private readonly webhooks: BusinessWebhooksService,
+    @Optional() private readonly onchain?: OnchainWithdrawService,
   ) {}
 
   static hash(dto: ApiPayoutDto) {
@@ -63,6 +67,55 @@ export class ApiPayoutsService {
       rest,
       idempotencyKey,
     );
+  }
+
+  /**
+   * ONCHAIN business payout: ALGO, FARM or USDC on Algorand. Same rules as an
+   * app on-chain withdrawal (hold, limits, opt-in check, exactly-once send).
+   * The payout record id is the idempotency key, so a retried request with
+   * the same Idempotency-Key can never create a second on-chain payout.
+   */
+  private async createOnchain(
+    ctx: { businessId: string; ownerUserId: string; actorUserId?: string },
+    dto: ApiPayoutDto,
+    recordId: string,
+    preAuthorized: string,
+    funded: { bizId: string; personalId: string } | null,
+  ) {
+    if (!this.onchain)
+      throw new BadRequestException('On-chain payouts are not available');
+    const r = await this.onchain.create(
+      ctx.ownerUserId,
+      {
+        asset: dto.crypto_currency ?? '',
+        amount: Number(dto.amount),
+        address: dto.crypto_address ?? '',
+        idempotency_key: `biz:${recordId}`,
+      },
+      {
+        preAuthorized,
+        businessId: ctx.businessId,
+        businessWalletId: funded?.bizId,
+        actorUserId: ctx.actorUserId,
+      },
+    );
+    return {
+      reference: r.reference,
+      status: r.status === 'queued' ? 'PROCESSING' : r.status.toUpperCase(),
+      withdrawal: {
+        id: r.reference,
+        amount: r.amount_farm,
+        fee: r.fee_farm,
+        settlement: r.settlement_farm,
+      },
+      onchain: {
+        asset: r.asset,
+        asset_amount: r.asset_amount,
+        to_address: r.to_address,
+        tx_id: r.tx_id,
+        explorer_url: r.explorer_url,
+      },
+    };
   }
 
   async create(
@@ -173,27 +226,30 @@ export class ApiPayoutsService {
       }
     }
 
+    let submitted = false;
     try {
-      const res: any = await this.withdraw.createWithdrawal(
-        ctx.ownerUserId,
-        {
-          amount: dto.amount,
-          method: dto.method,
-          accountName: dto.account_name,
-          accountNumber: dto.account_number,
-          bankName: dto.bank_name,
-          phoneNumber: dto.phone_number,
-          cryptoAddress: dto.crypto_address,
-          cryptoAsset: dto.crypto_currency,
-          network: dto.network,
-          extra_id: dto.extra_id,
-        },
-        {
-          preAuthorized: ctx.keyId
-            ? `business_api_key:${ctx.keyId}`
-            : `business_member_pin:${ctx.actorUserId}`,
-        },
-      );
+      const preAuthorized = ctx.keyId
+        ? `business_api_key:${ctx.keyId}`
+        : `business_member_pin:${ctx.actorUserId}`;
+      const res: any =
+        dto.method === 'ONCHAIN'
+          ? await this.createOnchain(ctx, dto, record.id, preAuthorized, funded)
+          : await this.withdraw.createWithdrawal(
+              ctx.ownerUserId,
+              {
+                amount: dto.amount,
+                method: dto.method,
+                accountName: dto.account_name,
+                accountNumber: dto.account_number,
+                bankName: dto.bank_name,
+                phoneNumber: dto.phone_number,
+                cryptoAddress: dto.crypto_address,
+                cryptoAsset: dto.crypto_currency,
+                network: dto.network,
+                extra_id: dto.extra_id,
+              },
+              { preAuthorized },
+            );
       const w = res?.withdrawal ?? {};
       const response = {
         data: {
@@ -204,6 +260,7 @@ export class ApiPayoutsService {
           settlement: Number(w.settlement ?? 0),
           method: dto.method,
           status: res?.status ?? 'PROCESSING',
+          ...(res?.onchain ? { onchain: res.onchain } : {}),
         },
         message: 'Payout submitted for automatic processing',
       };
@@ -215,6 +272,26 @@ export class ApiPayoutsService {
           response,
         },
       });
+      submitted = true;
+      // The transfer can fail synchronously (e.g. Paystack refused it) before
+      // the reference was saved above, so the failure hook could not see this
+      // record. Re-check now and return the funding to the business wallet.
+      if (funded && dto.method !== 'ONCHAIN' && res?.reference) {
+        const w2 = await this.prisma.withdrawal.findUnique({
+          where: { reference: res.reference },
+          select: { status: true, rejectionReason: true },
+        });
+        if (w2?.status === 'FAILED') {
+          const returned = await this.prisma.$transaction((tx: any) =>
+            returnBusinessPayoutFundingInTx(
+              tx,
+              res.reference,
+              w2.rejectionReason ?? 'Withdrawal failed',
+            ),
+          );
+          if (returned) response.data.status = 'FAILED';
+        }
+      }
       await this.prisma.audit_logs
         .create({
           data: {
@@ -242,6 +319,9 @@ export class ApiPayoutsService {
       });
       return response;
     } catch (e: any) {
+      // Once submitted, the withdrawal is live and owns the money; a later
+      // failure returns it through the withdrawal failure hook.
+      if (submitted) throw e;
       if (funded) {
         // Withdrawal rejected: return the funding to the business wallet.
         await internalMove(this.prisma, {

@@ -2,6 +2,7 @@ import { commissionBps } from '../commerce/order-rules';
 import { integrationConfig } from './integration-config';
 import { farmRuntime } from './runtime';
 import { lipaEnabled, lipaFeeBps } from '../lipa-na-farm/lipa-na-farm.rules';
+import { onchainWithdrawReadiness } from '../withdraw/onchain/onchain-withdraw.config';
 
 export interface ModuleStatus {
   id: string;
@@ -43,6 +44,7 @@ export function platformStatus(
 ) {
   const integrations = integrationConfig(env);
   const bps = commissionBps(env);
+  const onchain = onchainWithdrawReadiness(env);
   const modules: ModuleStatus[] = [
     ...SHIPPED_MODULES.map((id) => ({
       id,
@@ -64,6 +66,11 @@ export function platformStatus(
       enabled: bps != null,
       gated_by: 'DROPSHIP_COMMISSION_BPS',
     },
+    {
+      id: 'onchain_withdrawals',
+      enabled: onchain.enabled,
+      gated_by: 'ONCHAIN_WITHDRAWALS_ENABLED',
+    },
   ];
   return {
     data: {
@@ -78,6 +85,7 @@ export function platformStatus(
         enabled: lipaEnabled(env),
         fee_bps: lipaFeeBps(env),
       },
+      onchain_withdrawals: onchain,
     },
   };
 }
