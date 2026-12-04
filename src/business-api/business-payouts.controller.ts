@@ -35,12 +35,20 @@ export class BusinessPayoutsController {
     @Headers('idempotency-key') key?: string,
   ) {
     await authorizeSpend(this.auth, this.security, u.id, dto);
+    // The key and the auth fields identify the attempt, not the payout, so
+    // they stay out of the request that gets hashed for the replay check.
+    const {
+      idempotency_key: bodyKey,
+      biometric_auth: _biometric,
+      device_fingerprint: _device,
+      ...payout
+    } = dto;
     return this.payouts.createFromDashboard(
       this.access,
       () => Promise.resolve(),
       u.id,
-      { ...dto, pin: dto.pin ?? '' },
-      key || `dash_${randomUUID()}`,
+      { ...payout, pin: payout.pin ?? '' },
+      bodyKey || key || `dash_${randomUUID()}`,
     );
   }
 }

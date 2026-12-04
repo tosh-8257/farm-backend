@@ -2,17 +2,13 @@ import {
   Injectable,
   BadRequestException,
   ForbiddenException,
+  GoneException,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { QrService } from '../qr/qr.service';
 import { CacheService } from '../common/cache/cache.service';
 import { paginationParams, paginate } from '../common/utils/pagination.util';
 import { randomBytes } from 'crypto';
-
-import {
-  businessWalletEnabled,
-  settlementWalletFor,
-} from '../business-ops/business-wallet';
 
 @Injectable()
 export class MerchantsService {
@@ -404,43 +400,25 @@ export class MerchantsService {
     return payload;
   }
 
-  async requestPayout(
-    userId: string,
-    dto: {
+  /**
+   * Retired. This request only wrote a pending row: it asked for no PIN,
+   * held no balance, and completing it in admin never debited the wallet.
+   * Merchants withdraw from their balance with the normal withdrawal (PIN or
+   * biometrics, balance locked atomically) or, for a business, with
+   * POST /business/payouts (PIN, idempotent). The app no longer calls this.
+   */
+  requestPayout(
+    _userId: string,
+    _dto: {
       amount: number;
       payout_method: string;
       account_name: string;
       account_number: string;
     },
-  ) {
-    const merchant = await this.getMerchantByUser(userId);
-    if (merchant.status !== 'approved')
-      throw new ForbiddenException('Merchant not approved');
-    // BUSINESS_WALLET_ENABLED: the business wallet funds merchant payouts.
-    const wallet = businessWalletEnabled()
-      ? await settlementWalletFor(this.prisma, {
-          merchantId: merchant.id,
-          ownerUserId: userId,
-        })
-      : await this.prisma.wallets.findFirst({
-          where: { user_id: userId },
-        });
-    const available =
-      Number(wallet?.balance || 0) - Number(wallet?.locked_balance || 0);
-    if (available < dto.amount)
-      throw new BadRequestException('Insufficient balance');
-    const payout = await this.prisma.merchant_payouts.create({
-      data: {
-        merchant_id: merchant.id,
-        amount: dto.amount,
-        payout_method: dto.payout_method,
-        account_name: dto.account_name,
-        account_number: dto.account_number,
-        status: 'pending',
-      },
-    });
-    await this.invalidateMerchantCaches(userId);
-    return { data: payout, message: 'Payout request submitted' };
+  ): never {
+    throw new GoneException(
+      'Merchant payout requests have moved. Use Withdraw, or Business > Payouts, which confirm with your PIN and reserve the money.',
+    );
   }
 
   async getPayouts(userId: string, query: any) {

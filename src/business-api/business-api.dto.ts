@@ -96,4 +96,16 @@ export class DashboardPayoutDto extends ApiPayoutDto {
   @IsOptional() @IsBoolean() biometric_auth?: boolean;
 
   @IsOptional() @IsString() @MaxLength(512) device_fingerprint?: string;
+
+  /**
+   * Stable per payout attempt. The app keeps it across retries so a repeat
+   * (timeout, double tap) returns the original payout instead of paying twice.
+   * The Idempotency-Key header still works for other clients.
+   */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_\-:.]{8,255}$/, {
+    message: 'idempotency_key must be 8-255 letters, digits, - _ : .',
+  })
+  idempotency_key?: string;
 }
