@@ -74,6 +74,11 @@ export function onchainWithdrawConfig(
       assets.push({ asset: a, assetId: 0n, decimals: ALGO_DECIMALS });
     } else if (a === 'FARM') {
       if (!/^\d+$/.test(env.FARM_ASA_ID ?? '')) continue;
+      // FARM is sent from the reserve, so its signer must be configured.
+      if (!env.FARM_RESERVE_MNEMONIC?.trim()) {
+        problems.push('FARM_RESERVE_MNEMONIC is needed to send FARM');
+        continue;
+      }
       assets.push({
         asset: a,
         assetId: BigInt(env.FARM_ASA_ID!),
@@ -168,4 +173,38 @@ export function unitsToAmount(units: bigint, decimals: number): string {
   const frac = (abs % base).toString().padStart(decimals, '0');
   const fracTrim = frac.replace(/0+$/, '');
   return `${neg ? '-' : ''}${whole.toString()}${fracTrim ? `.${fracTrim}` : ''}`;
+}
+
+/**
+ * Public readiness view (variable NAMES only, never values) for
+ * GET /platform/status, so an operator can confirm the chain settings exist
+ * before switching on, without a login.
+ */
+export function onchainWithdrawReadiness(env: Env = process.env) {
+  const c = onchainWithdrawConfig(env);
+  const chain = chainConfig(env);
+  const has = (k: string) => !!env[k]?.trim();
+  const optional = [
+    'ONCHAIN_WITHDRAW_HOT_ADDRESS',
+    'ONCHAIN_WITHDRAW_HOT_MNEMONIC',
+  ].filter((k) => !has(k));
+  return {
+    enabled: c.enabled,
+    flag: c.flag,
+    network: c.network,
+    assets: c.assets.map((a) => a.asset),
+    limits: {
+      min_farm: c.limits.minFarm,
+      max_farm: c.limits.maxFarm,
+      user_daily_max_farm: c.limits.userDailyMaxFarm,
+      platform_daily_max_farm: c.limits.platformDailyMaxFarm,
+    },
+    chain_wallets_enabled: chain.wallets.enabled,
+    missing: [
+      ...chain.wallets.missing,
+      ...(has('FARM_RESERVE_MNEMONIC') ? [] : ['FARM_RESERVE_MNEMONIC']),
+    ],
+    missing_optional: optional,
+    problems: c.problems,
+  };
 }

@@ -43,6 +43,7 @@ const ENV: Record<string, string> = {
   USDC_ASA_ID: USDC_ASA,
   FARM_ASA_ID: FARM_ASA,
   FARM_RESERVE_ADDRESS: RESERVE,
+  FARM_RESERVE_MNEMONIC: 'unused-in-tests',
   WITHDRAWAL_DAILY_MAX_COUNT: '0',
 };
 
