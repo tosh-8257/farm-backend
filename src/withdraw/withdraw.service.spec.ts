@@ -1,3 +1,4 @@
+import { GoneException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { WithdrawService } from './withdraw.service';
 import { PrismaService } from '../database/prisma.service';
@@ -111,40 +112,42 @@ describe('WithdrawService', () => {
     });
   });
 
-  it('reports the USD 2 crypto withdrawal minimum', async () => {
-    const result = await service.getNowpaymentsCryptoMinimum();
-
-    expect(result.data.minimumUsd).toBe(2);
-    expect(result.data.minimumFarm).toBeGreaterThan(0);
-    expect(result.data.farmUsdRate).toBe(0.00666667);
+  it('NOWPayments crypto withdrawal quotes are retired with 410 Gone', () => {
+    expect(() => service.getNowpaymentsCryptoMinimum()).toThrow(GoneException);
+    expect(() => service.getNowpaymentsCryptoCurrencies()).toThrow(
+      GoneException,
+    );
+    expect(() => service.getCryptoCoinLimit('btc')).toThrow(GoneException);
+    expect(() => service.getProviderNetworks('btc')).toThrow(GoneException);
   });
 
-  it('rejects NOWPayments crypto withdrawals below USD 2 before reserving funds', async () => {
-    jest
-      .spyOn(service as any, 'processWithdrawal')
-      .mockResolvedValue(undefined);
-    (service as any).currencyConversionService.getCurrentRate.mockResolvedValue(
-      {
-        farm_usd_rate: 1,
-      },
+  it('rejects NOWPayments crypto withdrawals with 410 before verifying a PIN or reserving funds', async () => {
+    const dto = {
+      amount: 500,
+      method: 'CRYPTO',
+      cryptoAddress: 'bc1qexample',
+      cryptoAsset: 'BTC',
+      pin: '1234',
+    } as any;
+    await expect(service.createWithdrawal('user-1', dto)).rejects.toThrow(
+      GoneException,
     );
-    prisma.wallets.findFirst.mockResolvedValue({
-      id: 'wallet-1',
-      balance: 100,
-      locked_balance: 0,
-    });
+    expect(() =>
+      service.createNowpaymentsCryptoWithdrawal('user-1', dto),
+    ).toThrow(/retired/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
 
-    await expect(
-      service.createNowpaymentsCryptoWithdrawal('user-1', {
-        amount: 1.99,
-        method: 'CRYPTO',
-        cryptoAddress: 'bc1qexample',
-        cryptoAsset: 'BTC',
-        pin: '1234',
-      } as any),
-    ).rejects.toThrow(
-      'Minimum crypto withdrawal is USD 2.00 before the 1.5% withdrawal fee',
-    );
+  it('never completes or refunds an ONCHAIN withdrawal outside the on-chain queue', async () => {
+    prisma.withdrawal.findUnique.mockResolvedValue({
+      reference: 'ref-oc',
+      method: 'ONCHAIN',
+      status: 'PROCESSING',
+      userId: 'user-1',
+      amount: 100,
+    });
+    await expect(service.markAsSuccess('ref-oc')).resolves.toBe(false);
+    await expect(service.rejectWithdrawal('ref-oc', 'x')).resolves.toBe(false);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 

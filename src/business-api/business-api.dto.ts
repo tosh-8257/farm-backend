@@ -66,8 +66,9 @@ export class ApiPayoutDto {
   @Min(1)
   @Max(1_000_000)
   amount!: number;
-  @IsIn(['BANK_TRANSFER', 'MOBILE_MONEY', 'CRYPTO'])
-  method!: 'BANK_TRANSFER' | 'MOBILE_MONEY' | 'CRYPTO';
+  /** CRYPTO (NOWPayments) is retired and returns 410. ONCHAIN = ALGO/FARM/USDC on Algorand. */
+  @IsIn(['BANK_TRANSFER', 'MOBILE_MONEY', 'CRYPTO', 'ONCHAIN'])
+  method!: 'BANK_TRANSFER' | 'MOBILE_MONEY' | 'CRYPTO' | 'ONCHAIN';
   @IsOptional() @IsString() @MaxLength(255) account_name?: string;
   @IsOptional()
   @IsString()

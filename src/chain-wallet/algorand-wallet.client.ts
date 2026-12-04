@@ -24,6 +24,24 @@ export interface PreparedTransfer {
   txId: string;
   lastValid: bigint;
   send: () => Promise<void>;
+  /** Raw signed group (broadcast without waiting). */
+  signedGroup?: Uint8Array[];
+}
+
+/** Signed outgoing payout. broadcast() only submits; confirmation is separate. */
+export interface PreparedPayout {
+  txId: string;
+  lastValid: bigint;
+  broadcast: () => Promise<void>;
+}
+
+export type OptInStatus = 'opted_in' | 'not_opted_in' | 'unknown';
+
+/** True when algod definitively rejected a submission (it never entered the pool). */
+export function isDefinitiveRejection(e: unknown): boolean {
+  const err = e as { status?: number; response?: { status?: number } } | null;
+  const status = err?.status ?? err?.response?.status;
+  return status === 400;
 }
 
 /**
@@ -68,6 +86,151 @@ export class AlgorandWalletClient {
       );
     }
     return s;
+  }
+
+  /**
+   * Dedicated on-chain withdrawal hot wallet (ONCHAIN_WITHDRAW_HOT_MNEMONIC),
+   * or null when not configured (callers then fall back to the funder).
+   */
+  hotSigner(): AlgoSigner | null {
+    if (!process.env.ONCHAIN_WITHDRAW_HOT_MNEMONIC?.trim()) return null;
+    const s = signerFromMnemonic(
+      process.env.ONCHAIN_WITHDRAW_HOT_MNEMONIC,
+      roleScheme('ONCHAIN_WITHDRAW_HOT'),
+    );
+    const expected = process.env.ONCHAIN_WITHDRAW_HOT_ADDRESS?.trim();
+    if (!expected || s.address !== expected) {
+      s.wipe();
+      throw new Error(
+        'ONCHAIN_WITHDRAW_HOT_MNEMONIC does not match ONCHAIN_WITHDRAW_HOT_ADDRESS (check ONCHAIN_WITHDRAW_HOT_KEY_SCHEME)',
+      );
+    }
+    return s;
+  }
+
+  /** Address checksum check (no network call). */
+  static isValidAddress(address: string): boolean {
+    return (
+      typeof address === 'string' &&
+      /^[A-Z2-7]{58}$/.test(address) &&
+      algosdk.isValidAddress(address)
+    );
+  }
+
+  /** Opt-in status that tells "not opted in" apart from "node unreachable". */
+  async optInStatus(address: string, assetId: bigint): Promise<OptInStatus> {
+    try {
+      const r: any = await this.algod()
+        .accountAssetInformation(address, assetId)
+        .do();
+      return r?.assetHolding ? 'opted_in' : 'not_opted_in';
+    } catch (e: unknown) {
+      const err = e as { status?: number; response?: { status?: number } };
+      const status = err?.status ?? err?.response?.status;
+      return status === 404 ? 'not_opted_in' : 'unknown';
+    }
+  }
+
+  /** Current suggested min fee (microALGO) for one txn signed by `scheme`. */
+  async payoutFee(scheme: KeyScheme): Promise<bigint> {
+    const sp = await this.algod().getTransactionParams().do();
+    return AlgorandWalletClient.fee(sp.minFee, scheme);
+  }
+
+  /**
+   * Outgoing ALGO payment or ASA transfer to an external address, signed by
+   * `signer` which also pays its own network fee. No close-to, no rekey.
+   * Signed now, broadcast later, so the txId is persisted first.
+   */
+  async preparePayout(p: {
+    signer: AlgoSigner;
+    to: string;
+    assetId: bigint;
+    amount: bigint;
+    note: string;
+  }): Promise<PreparedPayout> {
+    const sp = await this.algod().getTransactionParams().do();
+    const suggestedParams = {
+      ...sp,
+      flatFee: true,
+      fee: AlgorandWalletClient.fee(sp.minFee, p.signer.scheme),
+    };
+    const note = new TextEncoder().encode(p.note);
+    const t =
+      p.assetId === 0n
+        ? algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+            sender: p.signer.address,
+            receiver: p.to,
+            amount: p.amount,
+            note,
+            suggestedParams,
+          })
+        : algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
+            sender: p.signer.address,
+            receiver: p.to,
+            amount: p.amount,
+            assetIndex: p.assetId,
+            note,
+            suggestedParams,
+          });
+    const signed = await p.signer.sign([t]);
+    const txId = t.txID();
+    return {
+      txId,
+      lastValid: BigInt(t.lastValid),
+      broadcast: async () => {
+        await this.algod().sendRawTransaction(signed).do();
+      },
+    };
+  }
+
+  /**
+   * FARM payout from the reserve with the fee paid by the funder (pooled),
+   * so the reserve never needs ALGO. Broadcast only.
+   */
+  async prepareReservePayout(p: {
+    to: string;
+    assetId: bigint;
+    amount: bigint;
+    note: string;
+  }): Promise<PreparedPayout> {
+    const sk = this.reserveSigner();
+    try {
+      const prep = await this.prepareFarmTransfer({
+        from: sk.address,
+        signer: sk,
+        to: p.to,
+        assetId: p.assetId,
+        amount: p.amount,
+        note: p.note,
+      });
+      return prep.signedGroup
+        ? {
+            txId: prep.txId,
+            lastValid: prep.lastValid,
+            broadcast: async () => {
+              await this.algod().sendRawTransaction(prep.signedGroup!).do();
+            },
+          }
+        : { txId: prep.txId, lastValid: prep.lastValid, broadcast: prep.send };
+    } finally {
+      sk.wipe();
+    }
+  }
+
+  /** Waits a few rounds for confirmation. Returns the round, or null if not yet. */
+  async waitConfirmed(txId: string, rounds = 8): Promise<bigint | null> {
+    try {
+      const r: any = await algosdk.waitForConfirmation(
+        this.algod(),
+        txId,
+        rounds,
+      );
+      const round = r?.confirmedRound ?? r?.['confirmed-round'];
+      return round ? BigInt(round) : null;
+    } catch {
+      return null;
+    }
   }
 
   /** New custodial account. Only the 32-byte seed is kept (encrypted by the caller). */
@@ -233,6 +396,7 @@ export class AlgorandWalletClient {
       return {
         txId,
         lastValid: BigInt(axfer.lastValid),
+        signedGroup: signed,
         send: async () => {
           await this.sendSigned(signed, txId);
         },

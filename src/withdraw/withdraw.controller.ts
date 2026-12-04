@@ -14,7 +14,10 @@ import { Throttle } from '@nestjs/throttler';
 import { Permissions } from '../common/decorators/permissions.decorator';
 import { RequireOwnership } from '../common/decorators/ownership.decorator';
 
-import { WithdrawService } from './withdraw.service';
+import {
+  nowpaymentsWithdrawalsRetired,
+  WithdrawService,
+} from './withdraw.service';
 import { KycGuard } from '../common/guards/kyc.guard';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -85,46 +88,43 @@ export class WithdrawController {
     return { success: true, status };
   }
 
+  /**
+   * NOWPayments crypto withdrawals are retired: every route answers 410 Gone.
+   * Use the on-chain routes (withdraw/onchain) for ALGO, FARM and USDC.
+   */
   @Permissions('withdraw:read')
   @UseGuards(JwtAuthGuard)
   @Get('crypto/currencies')
-  async getNowpaymentsCryptoCurrencies() {
-    return this.withdrawService.getNowpaymentsCryptoCurrencies();
+  getNowpaymentsCryptoCurrencies(): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
   @Permissions('withdraw:read')
   @UseGuards(JwtAuthGuard)
   @Get('crypto/minimum')
-  async getNowpaymentsCryptoMinimum() {
-    return this.withdrawService.getNowpaymentsCryptoMinimum();
+  getNowpaymentsCryptoMinimum(): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
   @Permissions('withdraw:read')
   @UseGuards(JwtAuthGuard)
   @Get('crypto/limits/:currency')
-  async cryptoLimit(@Param('currency') currency: string) {
-    return this.withdrawService.getCryptoCoinLimit(currency);
+  cryptoLimit(): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
   @Permissions('withdraw:write')
-  @UseGuards(JwtAuthGuard, KycGuard)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @UseGuards(JwtAuthGuard)
   @Post('crypto')
-  async createNowpaymentsCrypto(
-    @Req() req: AuthRequest,
-    @Body() dto: CreateWithdrawDto,
-  ) {
-    return this.withdrawService.createNowpaymentsCryptoWithdrawal(
-      req.user.id,
-      dto,
-    );
+  createNowpaymentsCrypto(): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
   @Permissions('withdraw:read')
   @UseGuards(JwtAuthGuard)
   @Get('crypto/networks')
-  async getCryptoNetworks(@Req() req, @Query('token') token: string) {
-    return this.withdrawService.getProviderNetworks(token);
+  getCryptoNetworks(): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
   @UseGuards(JwtAuthGuard)

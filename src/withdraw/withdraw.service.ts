@@ -3,6 +3,7 @@ import {
   Injectable,
   BadGatewayException,
   BadRequestException,
+  GoneException,
   Logger,
   Optional,
 } from '@nestjs/common';
@@ -22,10 +23,25 @@ import { WebsocketGateway } from '../websocket/websocket.gateway';
 import { PaystackTransferInitiationError } from '../paystack/paystack.service';
 import { Cron } from '@nestjs/schedule';
 import { NowpaymentsService } from '../nowpayments/nowpayments.service';
-import { assertCoinAmount, resolveCoinBounds } from '../crypto/coin-limits';
-import { limitsPayload } from '../crypto/limits-payload';
 
-const MIN_NOWPAYMENTS_CRYPTO_WITHDRAWAL_USD = 2;
+/**
+ * NOWPayments crypto WITHDRAWALS are retired (replaced by on-chain ALGO, FARM
+ * and USDC withdrawals on Algorand, see OnchainWithdrawService). New requests
+ * get 410 Gone. Payouts already created at NOWPayments are still reconciled
+ * (webhook, cron, admin verify) so no in-flight withdrawal is stranded.
+ * NOWPayments DEPOSITS are unchanged.
+ */
+export const NOWPAYMENTS_WITHDRAWALS_RETIRED_MESSAGE =
+  'Crypto withdrawals via NOWPayments have been retired. Withdraw ALGO, FARM or USDC on Algorand instead.';
+
+export function nowpaymentsWithdrawalsRetired(): never {
+  throw new GoneException({
+    statusCode: 410,
+    error: 'Gone',
+    code: 'NOWPAYMENTS_WITHDRAWALS_RETIRED',
+    message: NOWPAYMENTS_WITHDRAWALS_RETIRED_MESSAGE,
+  });
+}
 
 function envNumber(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -84,7 +100,12 @@ export class WithdrawService {
   ) {
     const requestedMethod: string = dto.method;
     if (requestedMethod === 'CRYPTO') {
-      return this.createNowpaymentsCryptoWithdrawal(userId, dto, opts);
+      nowpaymentsWithdrawalsRetired();
+    }
+    if (requestedMethod === 'ONCHAIN') {
+      throw new BadRequestException(
+        'On-chain withdrawals use POST /withdraw/onchain',
+      );
     }
 
     // Support biometric-based authorization: verify device fingerprint server-side
@@ -279,250 +300,25 @@ export class WithdrawService {
     return { success: true, reference, withdrawal };
   }
 
-  async getNowpaymentsCryptoCurrencies() {
-    const currencies = await this.nowpayments.getAvailableCurrencies();
-    return { data: currencies };
+  /** Retired: NOWPayments crypto withdrawal quotes and creation return 410. */
+  getNowpaymentsCryptoCurrencies(): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
-  async getNowpaymentsCryptoMinimum() {
-    const rate = await this.currencyConversionService.getCurrentRate();
-    const farmUsdRate = Number(rate.farm_usd_rate ?? 0);
-    if (!Number.isFinite(farmUsdRate) || farmUsdRate <= 0) {
-      throw new BadRequestException(
-        'The FARM/USD exchange rate is unavailable',
-      );
-    }
-    const minimumUsd = MIN_NOWPAYMENTS_CRYPTO_WITHDRAWAL_USD;
-    const minimumFarm = Math.ceil((minimumUsd / farmUsdRate) * 1e8) / 1e8;
-    return {
-      data: {
-        minimumUsd,
-        farmUsdRate,
-        minimumFarm,
-      },
-    };
+  getNowpaymentsCryptoMinimum(): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
-  async getCryptoCoinLimit(currency: string) {
-    const code = currency.trim().toLowerCase();
-    const supported = await this.nowpayments.getAvailableCurrencies();
-    if (!supported.includes(code)) {
-      throw new BadRequestException(
-        'The selected cryptocurrency is not currently available',
-      );
-    }
-    const minimum = await this.nowpayments.getPayoutMinimum(code);
-    const bounds = resolveCoinBounds(code, minimum);
-    const maxUsd = Number(process.env.CRYPTO_WITHDRAWAL_MAX_USD);
-    return {
-      data: limitsPayload({
-        currency: bounds.currency,
-        network: bounds.currency,
-        min_amount: bounds.min_amount,
-        max_amount: bounds.max_amount,
-        min_usd: MIN_NOWPAYMENTS_CRYPTO_WITHDRAWAL_USD,
-        max_usd: Number.isFinite(maxUsd) && maxUsd > 0 ? maxUsd : null,
-        source: bounds.min_source ?? 'provider',
-        available: true,
-      }),
-    };
+  getCryptoCoinLimit(_currency: string): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
-  async createNowpaymentsCryptoWithdrawal(
-    userId: string,
-    dto: CreateWithdrawDto,
-    opts: { preAuthorized?: string } = {},
-  ) {
-    if (opts.preAuthorized) {
-      this.logger.log(
-        `Crypto withdrawal pre-authorised by ${opts.preAuthorized}`,
-      );
-    } else if (dto.biometric_auth) {
-      const fingerprint = dto.device_fingerprint;
-      if (!fingerprint) {
-        throw new BadRequestException(
-          'Device fingerprint required for biometric authorization',
-        );
-      }
-      const verified = await this.securityService.verifyDevice(
-        userId,
-        fingerprint,
-      );
-      if (!verified || (verified as any).trusted !== true) {
-        throw new BadRequestException('Biometric device verification failed');
-      }
-    } else {
-      if (!dto.pin) {
-        throw new BadRequestException('Transaction PIN is required');
-      }
-      await this.authService.verifyPin(userId, dto.pin);
-    }
-
-    const amount = Number(dto.amount);
-    const address = (
-      dto.cryptoAddress ??
-      dto.walletAddress ??
-      dto.walletaddress ??
-      dto.wallet_address ??
-      ''
-    ).trim();
-    const currency = (dto.cryptoAsset ?? dto.token ?? '').trim().toLowerCase();
-    if (!Number.isFinite(amount) || amount <= 0) {
-      throw new BadRequestException('Enter a valid crypto withdrawal amount');
-    }
-    if (
-      dto.method !== 'CRYPTO' ||
-      !address ||
-      !/^[a-z0-9]{2,20}$/.test(currency)
-    ) {
-      throw new BadRequestException(
-        'A valid crypto currency and destination address are required',
-      );
-    }
-    const supportedCurrencies = await this.nowpayments.getAvailableCurrencies();
-    if (!supportedCurrencies.includes(currency)) {
-      throw new BadRequestException(
-        'The selected cryptocurrency is not currently available',
-      );
-    }
-
-    const wallet = await this.prisma.wallets.findFirst({
-      where: { user_id: userId, is_active: true, wallet_type: 'user' },
-    });
-    if (!wallet) {
-      throw new BadRequestException('Active wallet not found');
-    }
-    const availableBalance =
-      Number(wallet.balance ?? 0) - Number(wallet.locked_balance ?? 0);
-    if (availableBalance < amount) {
-      throw new BadRequestException('Insufficient balance for this withdrawal');
-    }
-
-    const fee = await feeFor(this.fees, 'withdrawal', amount, 8);
-    const settlement = Number((amount - fee).toFixed(8));
-    const rate = await this.currencyConversionService.getCurrentRate();
-    const farmUsdRate = Number(rate.farm_usd_rate ?? 0);
-    const grossAmountUsd = Number((amount * farmUsdRate).toFixed(8));
-    if (
-      !Number.isFinite(grossAmountUsd) ||
-      grossAmountUsd < MIN_NOWPAYMENTS_CRYPTO_WITHDRAWAL_USD
-    ) {
-      throw new BadRequestException(
-        `Minimum crypto withdrawal is USD ${MIN_NOWPAYMENTS_CRYPTO_WITHDRAWAL_USD.toFixed(2)} before the 1.5% withdrawal fee`,
-      );
-    }
-    const settlementUsd = Number((settlement * farmUsdRate).toFixed(2));
-    if (!Number.isFinite(settlementUsd) || settlementUsd <= 0) {
-      throw new BadRequestException(
-        'The crypto withdrawal amount is too small after the withdrawal fee',
-      );
-    }
-
-    const payoutAmount = await this.nowpayments.estimateAmount(
-      settlementUsd,
-      'usd',
-      currency,
-    );
-    const minimumPayout = await this.nowpayments.getPayoutMinimum(currency);
-    assertCoinAmount(currency, payoutAmount, minimumPayout);
-    const networkFee = await this.nowpayments.estimatePayoutFee(
-      currency,
-      payoutAmount,
-    );
-
-    const addressValid = await this.nowpayments.validatePayoutAddress(
-      address,
-      currency,
-      dto.extra_id,
-    );
-    if (!addressValid) {
-      throw new BadRequestException(
-        `The destination address is not a valid ${currency.toUpperCase()} address`,
-      );
-    }
-
-    const reference = uuidv4();
-    const withdrawal = await this.prisma.$transaction(async (tx) => {
-      await this.lockFundsInTx(tx, wallet.id, userId, amount, {
-        cryptoFarmUsdRate: farmUsdRate,
-      });
-      const created = await tx.withdrawal.create({
-        data: {
-          userId,
-          amount,
-          fee,
-          settlement,
-          total: amount,
-          currency: 'FARM',
-          method: 'CRYPTO',
-          cryptoAddress: address,
-          cryptoAsset: currency.toUpperCase(),
-          network: dto.network?.trim() || currency.toUpperCase(),
-          reference,
-          status: 'PENDING',
-        },
-      });
-      await tx.transactions.create({
-        data: {
-          transaction_reference: reference,
-          sender_wallet_id: wallet.id,
-          transaction_type: 'withdrawal',
-          status: 'pending',
-          amount,
-          fee,
-          net_amount: settlement,
-          currency: 'FARM',
-          description: 'Crypto withdrawal via NOWPayments',
-          metadata: {
-            provider: 'nowpayments',
-            method: 'CRYPTO',
-            user_id: userId,
-            reference,
-            nowpayments_currency: currency,
-            nowpayments_address: address,
-            nowpayments_extra_id: dto.extra_id ?? null,
-            nowpayments_payout_amount: payoutAmount,
-            nowpayments_network_fee_estimate: networkFee,
-            nowpayments_payout_status: 'queued',
-            payout_approval_status: 'pending',
-            amount_farm: amount,
-            fee_farm: fee,
-            settlement_farm: settlement,
-            amount_usd: settlementUsd,
-            farm_usd_rate: farmUsdRate,
-            conversion_timestamp: new Date().toISOString(),
-          },
-        },
-      });
-      return created;
-    });
-
-    await Promise.all([
-      this.cache.cacheInvalidatePattern(`wallet:${userId}:balance`),
-      this.cache.cacheInvalidatePattern(`dashboard:${userId}`),
-      this.cache.cacheInvalidatePattern(`transactions:${userId}:*`),
-    ]);
-    this.websocket.emitBalanceUpdate(userId, availableBalance - amount);
-    setImmediate(() => {
-      void this.submitNowpaymentsPayout(reference, 'system:auto').catch(
-        (error) =>
-          this.logger.warn(
-            `Automatic NOWPayments payout for ${reference} did not complete: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          ),
-      );
-    });
-    return {
-      success: true,
-      reference,
-      status: 'PROCESSING',
-      withdrawal,
-      estimated_crypto_amount: payoutAmount,
-      estimated_network_fee: networkFee,
-      currency: currency.toUpperCase(),
-      message: 'Withdrawal submitted for payout',
-    };
+  createNowpaymentsCryptoWithdrawal(
+    _userId: string,
+    _dto: CreateWithdrawDto,
+    _opts: { preAuthorized?: string } = {},
+  ): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
   async getPendingNowpaymentsCryptoWithdrawals() {
@@ -887,21 +683,8 @@ export class WithdrawService {
     });
   }
 
-  getProviderNetworks(token?: string) {
-    return this.nowpayments.getAvailableCurrencies().then((currencies) => {
-      const normalizedToken = token?.trim().toLowerCase();
-      const options = currencies
-        .filter(
-          (currency) =>
-            !normalizedToken || currency.startsWith(normalizedToken),
-        )
-        .map((currency) => ({
-          token: currency.toUpperCase(),
-          network: currency,
-          networkName: currency.toUpperCase(),
-        }));
-      return { data: options };
-    });
+  getProviderNetworks(_token?: string): never {
+    return nowpaymentsWithdrawalsRetired();
   }
 
   async getWithdrawal(id: string, userId?: string) {
@@ -939,6 +722,16 @@ export class WithdrawService {
       currency: withdrawal.currency,
       rejection_reason: withdrawal.rejectionReason,
     };
+
+    if (withdrawal.method === 'ONCHAIN') {
+      // Settled only by OnchainWithdrawService from the chain, never by Paystack.
+      statusResult.provider = 'algorand';
+      statusResult.asset = withdrawal.cryptoAsset;
+      statusResult.address = withdrawal.cryptoAddress;
+      statusResult.tx_id = metadata.onchain_tx_id ?? null;
+      statusResult.onchain_status = metadata.onchain_status ?? null;
+      return statusResult;
+    }
 
     if (withdrawal.method === 'CRYPTO' && metadata.provider === 'nowpayments') {
       statusResult.nowpayments_payout_id = metadata.nowpayments_payout_id;
@@ -1399,13 +1192,27 @@ export class WithdrawService {
   }
 
   // Called from webhook
-  async markAsSuccess(reference: string) {
+  /**
+   * @param opts.onchainConfirmed required for ONCHAIN withdrawals: only
+   *   OnchainWithdrawService sets it, after the payout txn confirmed on chain.
+   *   A Paystack webhook or an admin approve can never complete one.
+   */
+  async markAsSuccess(
+    reference: string,
+    opts: { onchainConfirmed?: boolean } = {},
+  ) {
     const withdrawal = await this.prisma.withdrawal.findUnique({
       where: { reference },
     });
     if (!withdrawal) return false;
     if (withdrawal.status === 'COMPLETED') return true;
     if (withdrawal.status === 'FAILED') return false;
+    if (withdrawal.method === 'ONCHAIN' && opts.onchainConfirmed !== true) {
+      this.logger.warn(
+        `Refused to complete on-chain withdrawal ${reference} without chain confirmation`,
+      );
+      return false;
+    }
 
     const transaction = await this.prisma.transactions.findUnique({
       where: { transaction_reference: reference },
@@ -1455,18 +1262,20 @@ export class WithdrawService {
             processed_at: new Date(),
             description: 'Successful withdrawal',
             metadata:
-              withdrawal.method === 'CRYPTO'
-                ? provider === 'nowpayments'
-                  ? {
+              withdrawal.method === 'ONCHAIN'
+                ? { ...existingMetadata, onchain_status: 'confirmed' }
+                : withdrawal.method === 'CRYPTO'
+                  ? provider === 'nowpayments'
+                    ? {
+                        ...existingMetadata,
+                        nowpayments_payout_status: 'finished',
+                      }
+                    : { ...existingMetadata, legacy_status: 'success' }
+                  : {
                       ...existingMetadata,
-                      nowpayments_payout_status: 'finished',
-                    }
-                  : { ...existingMetadata, legacy_status: 'success' }
-                : {
-                    ...existingMetadata,
-                    provider: 'paystack',
-                    paystack_transfer_status: 'success',
-                  },
+                      provider: 'paystack',
+                      paystack_transfer_status: 'success',
+                    },
           },
         });
 
@@ -1618,13 +1427,28 @@ export class WithdrawService {
     });
   }
 
-  async rejectWithdrawal(reference: string, reason: string) {
+  /**
+   * @param opts.onchainSafe required for ONCHAIN withdrawals: only
+   *   OnchainWithdrawService sets it, once it has proven the payout txn was
+   *   never broadcast or expired unconfirmed (so releasing the hold is safe).
+   */
+  async rejectWithdrawal(
+    reference: string,
+    reason: string,
+    opts: { onchainSafe?: boolean } = {},
+  ) {
     const withdrawal = await this.prisma.withdrawal.findUnique({
       where: { reference },
     });
     if (!withdrawal) return false;
     if (withdrawal.status === 'FAILED') return true;
     if (withdrawal.status === 'COMPLETED') return false;
+    if (withdrawal.method === 'ONCHAIN' && opts.onchainSafe !== true) {
+      this.logger.warn(
+        `Refused to refund on-chain withdrawal ${reference} outside the on-chain queue`,
+      );
+      return false;
+    }
 
     const transaction = await this.prisma.transactions.findUnique({
       where: { transaction_reference: reference },
@@ -1657,24 +1481,31 @@ export class WithdrawService {
       if (transaction) {
         const metadata = (transaction.metadata as any) ?? {};
         const failureMetadata =
-          withdrawal.method === 'CRYPTO' && metadata.provider === 'nowpayments'
+          withdrawal.method === 'ONCHAIN'
             ? {
                 ...metadata,
-                nowpayments_failure_reason: reason,
-                nowpayments_payout_status: 'failed',
+                onchain_status: 'failed',
+                onchain_failure_reason: reason,
               }
-            : withdrawal.method === 'CRYPTO'
+            : withdrawal.method === 'CRYPTO' &&
+                metadata.provider === 'nowpayments'
               ? {
                   ...metadata,
-                  legacy_failure_reason: reason,
-                  legacy_status: 'failed',
+                  nowpayments_failure_reason: reason,
+                  nowpayments_payout_status: 'failed',
                 }
-              : {
-                  ...metadata,
-                  provider: 'paystack',
-                  paystack_failure_reason: reason,
-                  paystack_transfer_status: 'failed',
-                };
+              : withdrawal.method === 'CRYPTO'
+                ? {
+                    ...metadata,
+                    legacy_failure_reason: reason,
+                    legacy_status: 'failed',
+                  }
+                : {
+                    ...metadata,
+                    provider: 'paystack',
+                    paystack_failure_reason: reason,
+                    paystack_transfer_status: 'failed',
+                  };
         await tx.transactions.update({
           where: { id: transaction.id },
           data: {
@@ -1727,6 +1558,11 @@ export class WithdrawService {
     if (withdrawal.status === 'FAILED') {
       throw new BadRequestException('A rejected withdrawal cannot be approved');
     }
+    if (withdrawal.method === 'ONCHAIN') {
+      throw new BadRequestException(
+        'On-chain withdrawals complete only when the chain confirms them. Use the on-chain withdrawal queue.',
+      );
+    }
     return this.markAsSuccess(withdrawal.reference);
   }
 
@@ -1735,6 +1571,11 @@ export class WithdrawService {
       where: { OR: [{ id: idOrReference }, { reference: idOrReference }] },
     });
     if (!withdrawal) throw new BadRequestException('Withdrawal not found');
+    if (withdrawal.method === 'ONCHAIN') {
+      throw new BadRequestException(
+        'Cancel on-chain withdrawals from the on-chain withdrawal queue (it checks the chain first).',
+      );
+    }
     return this.rejectWithdrawal(withdrawal.reference, reason);
   }
 
@@ -1743,12 +1584,12 @@ export class WithdrawService {
    * check and the increment are one UPDATE, so concurrent requests cannot
    * over-reserve. The row lock it takes also serialises the daily-limit check.
    */
-  private async lockFundsInTx(
+  async lockFundsInTx(
     tx: any,
     walletId: string,
     userId: string,
     amount: number,
-    opts: { cryptoFarmUsdRate?: number } = {},
+    opts: { cryptoFarmUsdRate?: number; onchain?: boolean } = {},
   ) {
     const locked = await tx.$executeRaw`
       UPDATE wallets
@@ -1780,6 +1621,11 @@ export class WithdrawService {
         );
       }
     }
+    if (opts.onchain) {
+      // On-chain limits (per withdrawal, per user, platform-wide) are enforced
+      // by OnchainWithdrawService inside this same DB transaction.
+      return;
+    }
     if (isCrypto) {
       const rate = Number(opts.cryptoFarmUsdRate);
       if (!Number.isFinite(rate) || rate <= 0) {
@@ -1804,7 +1650,7 @@ export class WithdrawService {
       }
     } else if (maxAmount > 0) {
       const recent = await tx.withdrawal.aggregate({
-        where: { ...baseWhere, method: { not: 'CRYPTO' } },
+        where: { ...baseWhere, method: { notIn: ['CRYPTO', 'ONCHAIN'] } },
         _sum: { amount: true },
       });
       const total = Number(recent?._sum?.amount ?? 0);

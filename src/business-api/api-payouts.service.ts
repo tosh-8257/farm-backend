@@ -3,10 +3,12 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PrismaService } from '../database/prisma.service';
 import { WithdrawService } from '../withdraw/withdraw.service';
+import { OnchainWithdrawService } from '../withdraw/onchain/onchain-withdraw.service';
 import { BusinessWebhooksService } from '../business-ops/business-webhooks.service';
 import { ApiPayoutDto } from './business-api.dto';
 import {
@@ -31,6 +33,7 @@ export class ApiPayoutsService {
     private readonly prisma: PrismaService,
     private readonly withdraw: WithdrawService,
     private readonly webhooks: BusinessWebhooksService,
+    @Optional() private readonly onchain?: OnchainWithdrawService,
   ) {}
 
   static hash(dto: ApiPayoutDto) {
@@ -63,6 +66,55 @@ export class ApiPayoutsService {
       rest,
       idempotencyKey,
     );
+  }
+
+  /**
+   * ONCHAIN business payout: ALGO, FARM or USDC on Algorand. Same rules as an
+   * app on-chain withdrawal (hold, limits, opt-in check, exactly-once send).
+   * The payout record id is the idempotency key, so a retried request with
+   * the same Idempotency-Key can never create a second on-chain payout.
+   */
+  private async createOnchain(
+    ctx: { businessId: string; ownerUserId: string; actorUserId?: string },
+    dto: ApiPayoutDto,
+    recordId: string,
+    preAuthorized: string,
+    funded: { bizId: string; personalId: string } | null,
+  ) {
+    if (!this.onchain)
+      throw new BadRequestException('On-chain payouts are not available');
+    const r = await this.onchain.create(
+      ctx.ownerUserId,
+      {
+        asset: dto.crypto_currency ?? '',
+        amount: Number(dto.amount),
+        address: dto.crypto_address ?? '',
+        idempotency_key: `biz:${recordId}`,
+      },
+      {
+        preAuthorized,
+        businessId: ctx.businessId,
+        businessWalletId: funded?.bizId,
+        actorUserId: ctx.actorUserId,
+      },
+    );
+    return {
+      reference: r.reference,
+      status: r.status === 'queued' ? 'PROCESSING' : r.status.toUpperCase(),
+      withdrawal: {
+        id: r.reference,
+        amount: r.amount_farm,
+        fee: r.fee_farm,
+        settlement: r.settlement_farm,
+      },
+      onchain: {
+        asset: r.asset,
+        asset_amount: r.asset_amount,
+        to_address: r.to_address,
+        tx_id: r.tx_id,
+        explorer_url: r.explorer_url,
+      },
+    };
   }
 
   async create(
@@ -174,26 +226,28 @@ export class ApiPayoutsService {
     }
 
     try {
-      const res: any = await this.withdraw.createWithdrawal(
-        ctx.ownerUserId,
-        {
-          amount: dto.amount,
-          method: dto.method,
-          accountName: dto.account_name,
-          accountNumber: dto.account_number,
-          bankName: dto.bank_name,
-          phoneNumber: dto.phone_number,
-          cryptoAddress: dto.crypto_address,
-          cryptoAsset: dto.crypto_currency,
-          network: dto.network,
-          extra_id: dto.extra_id,
-        },
-        {
-          preAuthorized: ctx.keyId
-            ? `business_api_key:${ctx.keyId}`
-            : `business_member_pin:${ctx.actorUserId}`,
-        },
-      );
+      const preAuthorized = ctx.keyId
+        ? `business_api_key:${ctx.keyId}`
+        : `business_member_pin:${ctx.actorUserId}`;
+      const res: any =
+        dto.method === 'ONCHAIN'
+          ? await this.createOnchain(ctx, dto, record.id, preAuthorized, funded)
+          : await this.withdraw.createWithdrawal(
+              ctx.ownerUserId,
+              {
+                amount: dto.amount,
+                method: dto.method,
+                accountName: dto.account_name,
+                accountNumber: dto.account_number,
+                bankName: dto.bank_name,
+                phoneNumber: dto.phone_number,
+                cryptoAddress: dto.crypto_address,
+                cryptoAsset: dto.crypto_currency,
+                network: dto.network,
+                extra_id: dto.extra_id,
+              },
+              { preAuthorized },
+            );
       const w = res?.withdrawal ?? {};
       const response = {
         data: {
@@ -204,6 +258,7 @@ export class ApiPayoutsService {
           settlement: Number(w.settlement ?? 0),
           method: dto.method,
           status: res?.status ?? 'PROCESSING',
+          ...(res?.onchain ? { onchain: res.onchain } : {}),
         },
         message: 'Payout submitted for automatic processing',
       };
