@@ -116,7 +116,9 @@ describe('Phase 5 – Algorand config', () => {
       ALGORAND_ISSUER_MNEMONIC: 'secret words',
     });
     expect(inherited.enabled).toBe(false);
-    expect(inherited.problems.join(' ')).toContain('TOKENIZATION_NETWORK=mainnet');
+    expect(inherited.problems.join(' ')).toContain(
+      'TOKENIZATION_NETWORK=mainnet',
+    );
     expect(JSON.stringify(inherited)).not.toContain('secret words');
     const http = algorandConfig({ ...ENV, ALGORAND_NODE_URL: 'http://x' });
     expect(http.enabled).toBe(false);

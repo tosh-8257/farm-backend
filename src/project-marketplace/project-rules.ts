@@ -164,3 +164,132 @@ export function stripReturns<T extends Record<string, any>>(o: T): T {
   for (const k of HIDDEN_RETURN_FIELDS) delete c[k];
   return c;
 }
+
+/** Owner-facing progress steps, in order. */
+export const OWNER_TRACK_STEPS = [
+  { key: 'draft', label: 'Draft' },
+  { key: 'submitted', label: 'Under review' },
+  { key: 'approved', label: 'Approved' },
+  { key: 'listed', label: 'Listed' },
+  { key: 'funded', label: 'Funded' },
+  { key: 'closed', label: 'Round closed' },
+] as const;
+
+const TRACK_INDEX: Record<string, number> = {
+  draft: 0,
+  more_info_required: 1,
+  submitted: 1,
+  approved: 2,
+  listed: 3,
+  open: 3,
+  funded: 4,
+  closed: 5,
+};
+
+export interface OwnerTrack {
+  status: string;
+  steps: { key: string; label: string; state: 'done' | 'current' | 'todo' }[];
+  terminal: boolean;
+  next_step: string;
+  can_edit: boolean;
+  can_submit: boolean;
+  can_discard: boolean;
+  missing: string[];
+  token: { status: string; mode: string | null } | null;
+}
+
+/**
+ * Where a project is and what its owner does next. Pure: the API adds it to
+ * the owner's project so the app never has to guess the lifecycle.
+ */
+export function ownerTrack(
+  p: Parameters<typeof projectApplicationGaps>[0] & {
+    status?: string | null;
+    review_notes?: string | null;
+  },
+  token?: { status?: string | null; mode?: string | null } | null,
+): OwnerTrack {
+  const status = p.status === 'open' ? 'listed' : (p.status ?? 'draft');
+  const idx = TRACK_INDEX[status];
+  const terminal = idx === undefined;
+  type StepState = OwnerTrack['steps'][number]['state'];
+  const stepState = (i: number): StepState => {
+    if (terminal) return 'todo';
+    if (i < idx || (status === 'closed' && i === idx)) return 'done';
+    return i === idx ? 'current' : 'todo';
+  };
+  const steps = OWNER_TRACK_STEPS.map((s, i) => ({
+    key: s.key,
+    label:
+      s.key === 'submitted' && status === 'more_info_required'
+        ? 'More info needed'
+        : s.label,
+    state: stepState(i),
+  }));
+  const editable = EDITABLE.includes(status);
+  const missing = editable ? projectApplicationGaps(p) : [];
+  const t =
+    token && token.status
+      ? { status: token.status, mode: token.mode ?? null }
+      : null;
+  const reason = p.review_notes?.trim();
+  const tokenPending =
+    t && ['requested', 'creating', 'failed'].includes(t.status);
+  let next: string;
+  switch (status) {
+    case 'draft':
+      next = missing.length
+        ? 'Finish the application, then submit it for review.'
+        : t
+          ? 'Submit the project for review.'
+          : 'Submit the project for review. You can also submit it for tokenization on Algorand Mainnet.';
+      break;
+    case 'more_info_required':
+      next = reason
+        ? `FARM needs more information: ${reason}. Edit the project and submit it again.`
+        : 'FARM needs more information. Edit the project and submit it again.';
+      break;
+    case 'submitted':
+      next =
+        'FARM is reviewing the project. You will be notified of the decision.';
+      break;
+    case 'approved':
+      next = tokenPending
+        ? 'Approved. FARM creates the token on Algorand Mainnet when it lists the project.'
+        : 'Approved. FARM lists it on the marketplace next.';
+      break;
+    case 'listed':
+      next = 'Open for investment. Post updates to keep investors informed.';
+      break;
+    case 'funded':
+      next =
+        'Target reached. FARM closes the round, then you request milestone releases.';
+      break;
+    case 'closed':
+      next =
+        'Round closed. Request each milestone release with evidence of progress.';
+      break;
+    case 'rejected':
+      next = reason
+        ? `Rejected: ${reason}. Copy it into a new draft to fix and resubmit.`
+        : 'Rejected. Copy it into a new draft to fix and resubmit.';
+      break;
+    case 'cancelled':
+      next =
+        'Cancelled. Investors were refunded their share of held funds and the consolidation reserve.';
+      break;
+    default:
+      next = 'No further action.';
+  }
+  return {
+    status,
+    steps,
+    terminal,
+    next_step: next,
+    can_edit: editable,
+    can_submit: editable && missing.length === 0,
+    can_discard: status === 'draft',
+    missing,
+    token: t,
+  };
+}
