@@ -8,7 +8,10 @@ import {
   Post,
   Put,
   Query,
+  ServiceUnavailableException,
   Req,
+  StreamableFile,
+  UnprocessableEntityException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -21,6 +24,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -35,13 +39,29 @@ import { Throttle } from '@nestjs/throttler';
 import { JwtGuard } from '../common/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AiAssistantService } from './ai-assistant.service';
-import { STT_MODEL, VOICE_MAX_BYTES, VoiceService } from './voice.service';
+import {
+  looksLikeSpokenPin,
+  STT_MODEL,
+  TTS_MAX_CHARS,
+  VOICE_MAX_BYTES,
+  VoiceService,
+} from './voice.service';
 import { MkulimaBillingService } from './mkulima-billing.service';
 
 class ChatDto {
   @IsNotEmpty() @IsString() @MaxLength(2000) message!: string;
   @IsOptional() @IsUUID() conversation_id?: string;
   /** BCP-47 code from voice transcription, so Mkulima replies in the same language. */
+  @IsOptional() @IsString() @MaxLength(12) language?: string;
+  /** "call" keeps replies short and spoken during Call Mkulima. */
+  @IsOptional() @IsIn(['chat', 'call']) mode?: 'chat' | 'call';
+}
+class CallTurnDto {
+  @IsOptional() @IsUUID() conversation_id?: string;
+  @IsOptional() @IsString() @MaxLength(12) language?: string;
+}
+class SpeakDto {
+  @IsNotEmpty() @IsString() @MaxLength(4000) text!: string;
   @IsOptional() @IsString() @MaxLength(12) language?: string;
 }
 class VoiceDto {
@@ -83,14 +103,91 @@ export class AiAssistantController {
   ) {}
 
   @Get('status') status() {
-    return this.svc.status();
+    return {
+      ...this.svc.status(),
+      voice_enabled: this.voice.enabled(),
+      call_enabled: this.voice.callEnabled(),
+    };
   }
 
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('chat')
   @ApiOperation({ summary: 'Send a message to Mkulima' })
-  chat(@CurrentUser() u: any, @Body() dto: ChatDto) {
-    return this.svc.chat(u.id, dto.message, dto.conversation_id, dto.language);
+  chat(@CurrentUser() u: { id: string }, @Body() dto: ChatDto) {
+    return this.svc.chat(u.id, dto.message, dto.conversation_id, dto.language, {
+      voiceCall: dto.mode === 'call',
+    });
+  }
+
+  /**
+   * One Call Mkulima turn: speech -> transcript -> Mkulima reply, in one trip.
+   * Payments still only come back as pending actions that need PIN/biometrics.
+   */
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @Post('call/turn')
+  @ApiOperation({
+    summary: 'Call Mkulima: one spoken turn (needs MKULIMA_CALL_ENABLED)',
+  })
+  @UseInterceptors(
+    FileInterceptor('audio', {
+      storage: memoryStorage(),
+      limits: { fileSize: VOICE_MAX_BYTES, files: 1 },
+    }),
+  )
+  async callTurn(
+    @CurrentUser() u: { id: string },
+    @UploadedFile() file: Express.Multer.File,
+    @Body() dto: CallTurnDto,
+  ) {
+    if (!this.voice.callEnabled())
+      throw new ServiceUnavailableException('Mkulima calls are not enabled');
+    await this.billing.assertCanUse(u.id, STT_MODEL, 'voice');
+    const heard = await this.voice.transcribe(file, dto?.language);
+    await this.billing.charge({
+      userId: u.id,
+      kind: 'voice',
+      model: STT_MODEL,
+      audioSeconds: Number(heard.duration ?? 0),
+    });
+    const transcript = heard.transcript;
+    if (!transcript)
+      return {
+        transcript: '',
+        language: heard.language,
+        conversation_id: dto?.conversation_id ?? null,
+        message: null,
+        pending_actions: [],
+      };
+    if (looksLikeSpokenPin(transcript))
+      throw new UnprocessableEntityException(
+        'Please do not say your PIN. Money is only sent after you confirm on screen.',
+      );
+    const reply = await this.svc.chat(
+      u.id,
+      transcript,
+      dto?.conversation_id,
+      heard.language ?? dto?.language,
+      { voiceCall: true },
+    );
+    return { transcript, language: heard.language, ...reply };
+  }
+
+  /** Call Mkulima voice: one reply as MP3 (xAI TTS). Audio is never stored. */
+  @Throttle({ default: { limit: 40, ttl: 60000 } })
+  @Post('call/speak')
+  @ApiOperation({
+    summary: 'Call Mkulima: speak a reply (needs MKULIMA_CALL_ENABLED)',
+  })
+  async speak(@Body() dto: SpeakDto) {
+    const audio = await this.voice.speak(
+      dto.text.slice(0, TTS_MAX_CHARS),
+      dto.language,
+    );
+    return new StreamableFile(audio, {
+      type: 'audio/mpeg',
+      disposition: 'inline; filename="mkulima.mp3"',
+      length: audio.length,
+    });
   }
 
   @Throttle({ default: { limit: 6, ttl: 60000 } })

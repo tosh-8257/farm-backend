@@ -12,6 +12,8 @@ Generated from a scan of `process.env` / ConfigService usage in `src/`. **Never 
 | `FEE_<KEY>_PCT` | fees | optional | code default | Override a default fee percent when no DB row exists (see docs/FEES.md) |
 | `CONSOLIDATION_FUND_WALLET_ID` | fees | optional | — | Project listing consolidation fund wallet (pending mechanics) |
 | `AI_VOICE_ENABLED` | ai-assistant | optional | true (when the assistant is on) | Set to `false` to turn off `POST /api/v1/ai/voice` (xAI STT) |
+| `MKULIMA_CALL_ENABLED` | ai-assistant | optional | false | Set to `true` to turn on Call Mkulima server endpoints `POST /api/v1/ai/call/turn` (one-trip STT + chat) and `POST /api/v1/ai/call/speak` (xAI TTS voice). Uses the same `AI_API_KEY`. When off, the app's Call Mkulima still works over `/ai/voice` + `/ai/chat` with the phone's own voice |
+| `MKULIMA_CALL_VOICE` | ai-assistant | optional | eve | xAI TTS voice id for Call Mkulima (e.g. `eve`, `ara`, `luna`) |
 | `AI_BASE_URL` | ai-assistant | optional | AI_DEFAULT_BASE_URL |  |
 | `AI_DAILY_MESSAGE_LIMIT` | ai-assistant | optional | 50 |  |
 | `AI_MODEL` | ai-assistant | optional | AI_DEFAULT_MODEL |  |

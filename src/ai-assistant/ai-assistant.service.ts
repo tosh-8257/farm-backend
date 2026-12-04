@@ -1,4 +1,4 @@
-import { languageInstruction } from './voice.service';
+import { CALL_INSTRUCTION, languageInstruction } from './voice.service';
 import { Prisma } from '@prisma/client';
 import {
   BadRequestException,
@@ -153,6 +153,7 @@ export class AiAssistantService {
     text: string,
     conversationId?: string,
     language?: string,
+    opts: { voiceCall?: boolean } = {},
   ) {
     if (!this.provider.isConfigured())
       throw new HttpException(
@@ -209,7 +210,11 @@ export class AiAssistantService {
     const msgs: ChatMessage[] = [
       {
         role: 'system',
-        content: [SYSTEM_PROMPT, languageInstruction(language)]
+        content: [
+          SYSTEM_PROMPT,
+          languageInstruction(language),
+          opts.voiceCall ? CALL_INSTRUCTION : '',
+        ]
           .filter(Boolean)
           .join('\n'),
       },
