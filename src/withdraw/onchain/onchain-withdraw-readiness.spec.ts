@@ -4,6 +4,8 @@ import {
   onchainWithdrawReadiness,
 } from './onchain-withdraw.config';
 import { platformStatus } from '../../platform/platform-status';
+import algosdk from 'algosdk';
+import { signerFromMnemonic } from '../../chain-wallet/signer';
 
 const RESERVE = 'A'.repeat(52) + 'Y5HFKQ';
 const SECRET = 'word '.repeat(25).trim();
@@ -71,6 +73,68 @@ describe('on-chain withdrawal readiness', () => {
     ).toMatchObject({
       enabled: false,
       gated_by: 'ONCHAIN_WITHDRAWALS_ENABLED',
+    });
+  });
+
+  describe('hot wallet', () => {
+    const hotMnemonic = algosdk.mnemonicFromSeed(randomBytes(32));
+    const falconAddr = signerFromMnemonic(hotMnemonic, 'falcon1024').address;
+    const edAddr = signerFromMnemonic(hotMnemonic, 'ed25519').address;
+
+    it('reports the public address and that the mnemonic matches it', () => {
+      const env = {
+        ...full(),
+        ONCHAIN_WITHDRAW_HOT_MNEMONIC: hotMnemonic,
+        ONCHAIN_WITHDRAW_HOT_ADDRESS: falconAddr,
+        ONCHAIN_WITHDRAW_HOT_KEY_SCHEME: 'falcon1024',
+      };
+      const status = platformStatus(env);
+      const r = status.data.onchain_withdrawals;
+      expect(r.hot_wallet).toEqual({
+        configured: true,
+        address: falconAddr,
+        scheme: 'falcon1024',
+        matches: true,
+      });
+      expect(r.missing_optional).toEqual([]);
+      expect(JSON.stringify(status)).not.toContain(
+        hotMnemonic.split(' ')[0] + ' ' + hotMnemonic.split(' ')[1],
+      );
+    });
+
+    it('flags a mismatch (wrong scheme or address)', () => {
+      const env = {
+        ...full(),
+        ONCHAIN_WITHDRAW_HOT_MNEMONIC: hotMnemonic,
+        ONCHAIN_WITHDRAW_HOT_ADDRESS: falconAddr,
+        ONCHAIN_WITHDRAW_HOT_KEY_SCHEME: 'ed25519',
+      };
+      expect(edAddr).not.toBe(falconAddr);
+      expect(onchainWithdrawReadiness(env).hot_wallet.matches).toBe(false);
+    });
+
+    it('not configured', () => {
+      expect(onchainWithdrawReadiness(full()).hot_wallet).toMatchObject({
+        configured: false,
+        matches: null,
+      });
+    });
+
+    it('reports ALGO and USDC rate source names', () => {
+      const env = {
+        ...full(),
+        USDC_KES_RATE_URL: 'https://rates.example/usdc',
+        USDC_KES_RATE_JSON_PATH: 'kes',
+      };
+      const r = onchainWithdrawReadiness(env).rates;
+      expect(r.USDC).toEqual({ configured: true, missing: [] });
+      expect(r.ALGO.configured).toBe(false);
+      expect(r.ALGO.missing).toEqual(
+        expect.arrayContaining([
+          'ALGO_KES_RATE_URL',
+          'ALGO_KES_RATE_JSON_PATH',
+        ]),
+      );
     });
   });
 });
