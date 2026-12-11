@@ -3128,3 +3128,25 @@ model referral_reward_config {
   updated_by      String?  @db.Uuid
   updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
 }
+
+/// FAM (ASA 3808875871) buy / sell / send orders. Buy and sell settle 1 FARM = 1 FAM against the reserve.
+model fam_orders {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id         String   @db.Uuid
+  kind            String   @db.VarChar(10)
+  amount          Decimal  @db.Decimal(30, 6)
+  to_address      String?  @db.VarChar(64)
+  to_user_id      String?  @db.Uuid
+  status          String   @default("pending") @db.VarChar(20)
+  tx_id           String?  @unique(map: "fam_orders_tx_id_key") @db.VarChar(64)
+  last_valid      BigInt?
+  transaction_id  String?  @db.Uuid
+  idempotency_key String?  @db.VarChar(64)
+  error           String?  @db.VarChar(200)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([user_id, idempotency_key], map: "fam_orders_user_idem_key")
+  @@index([user_id, created_at], map: "fam_orders_user_created_idx")
+  @@index([status, created_at], map: "fam_orders_status_idx")
+}

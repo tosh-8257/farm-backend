@@ -14,6 +14,8 @@ import {
   FAM_DECIMALS,
   famAssetId,
   famDailyOptIns,
+  famSendEnabled,
+  famTradeEnabled,
   famWalletEnabled,
   formatFam,
 } from './fam-rules';
@@ -43,8 +45,8 @@ export class FamWalletService {
       name: 'FARM Coin',
       decimals: FAM_DECIMALS,
       price_farm: 1,
-      buy_sell_enabled: false,
-      send_enabled: false,
+      buy_sell_enabled: famTradeEnabled(process.env),
+      send_enabled: famSendEnabled(process.env),
     };
     if (!base.enabled || !assetId) return { data: { ...base, wallet: null } };
     const w = await this.prisma.user_chain_wallets.findUnique({
