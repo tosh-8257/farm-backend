@@ -1,7 +1,7 @@
 {
   "name": "farm-backend",
   "version": "1.0.0",
-  "description": "FARM/HiveXX Backend \u2014 NestJS 11 + Prisma + PostgreSQL + Algorand",
+  "description": "FARM/HiveXX Backend — NestJS 11 + Prisma + PostgreSQL + Algorand",
   "author": "HiveXX Engineering",
   "private": true,
   "license": "UNLICENSED",
@@ -30,6 +30,7 @@
     "ops:backfill-wallets": "node dist/ops/backfill-wallets.js"
   },
   "dependencies": {
+    "@algorandfoundation/algokit-utils": "^9.2.3",
     "@algorandfoundation/falcon-wasm": "^1.0.1",
     "@aws-sdk/client-secrets-manager": "^3.1055.0",
     "@nestjs/bull": "^11.0.4",
@@ -46,6 +47,7 @@
     "@nestjs/terminus": "^11.1.1",
     "@nestjs/throttler": "^6.5.0",
     "@nestjs/websockets": "^11.1.24",
+    "@noble/hashes": "^1.8.2",
     "@prisma/client": "^6.19.3",
     "algosdk": "^3.9.0",
     "axios": "^1.16.1",
@@ -57,6 +59,7 @@
     "cloudinary": "^2.10.0",
     "compression": "^1.8.1",
     "dotenv": "^17.4.2",
+    "ethers": "^6.17.0",
     "firebase-admin": "^13.10.0",
     "helmet": "^8.2.0",
     "ioredis": "^6.0.0",
