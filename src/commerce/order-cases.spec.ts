@@ -11,7 +11,9 @@ describe('order cases', () => {
       product_variants: { update: jest.fn() },
       commerce_cases: {
         findUnique: jest.fn().mockResolvedValue(existing ?? null),
-        create: jest.fn().mockImplementation(({ data }) => ({ id: 'c', ...data })),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }) => ({ id: 'c', ...data })),
       },
       ledger_entries: { create: jest.fn() },
       wallets: { update: jest.fn() },

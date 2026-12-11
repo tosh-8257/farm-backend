@@ -23,13 +23,20 @@ export class OrderCasesService {
     private readonly prisma: PrismaService,
     private readonly commerce: CommerceService,
     @Optional()
-    private readonly payouts?: { freezeOrder(orderId: string): Promise<unknown> },
+    private readonly payouts?: {
+      freezeOrder(orderId: string): Promise<unknown>;
+    },
     @Optional() private readonly notify?: EcosystemNotifyService,
   ) {}
 
   async listForMerchant(
     userId: string,
-    query: { page?: string; limit?: string; sort?: string; status?: string } = {},
+    query: {
+      page?: string;
+      limit?: string;
+      sort?: string;
+      status?: string;
+    } = {},
   ) {
     const merchant = await this.commerce.approvedMerchant(userId);
     const list = listQuery(query);
@@ -43,12 +50,20 @@ export class OrderCasesService {
       skip: list.skip,
       take: list.limit,
     });
-    return { data: orders, meta: { page: list.page, limit: list.limit, sort: list.order } };
+    return {
+      data: orders,
+      meta: { page: list.page, limit: list.limit, sort: list.order },
+    };
   }
 
   async listForSupplier(
     userId: string,
-    query: { page?: string; limit?: string; sort?: string; status?: string } = {},
+    query: {
+      page?: string;
+      limit?: string;
+      sort?: string;
+      status?: string;
+    } = {},
   ) {
     const supplier = await this.commerce.ownSupplier(userId);
     const list = listQuery(query);
@@ -61,7 +76,10 @@ export class OrderCasesService {
       skip: list.skip,
       take: list.limit,
     });
-    return { data: rows, meta: { page: list.page, limit: list.limit, sort: list.order } };
+    return {
+      data: rows,
+      meta: { page: list.page, limit: list.limit, sort: list.order },
+    };
   }
 
   async cancel(

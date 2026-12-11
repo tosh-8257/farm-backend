@@ -179,7 +179,12 @@ suite('order to payout against postgres', () => {
     const commerce = new CommerceService(prisma, audit as any);
     const pay = new EscrowPayService(prisma, auth as any, security as any);
     const cargo = new CargoService(prisma);
-    const dispatch = new DispatchService(prisma, undefined, undefined, notes as any);
+    const dispatch = new DispatchService(
+      prisma,
+      undefined,
+      undefined,
+      notes as any,
+    );
     const payouts = new PayoutService(prisma, audit as any);
 
     const placed = await commerce.placeOrder(seller.id, {
@@ -202,7 +207,9 @@ suite('order to payout against postgres', () => {
       }),
     ]);
     const first = raced.find((row) => !row.replayed) ?? raced[0];
-    expect(raced.filter((row) => row.transactionId === first.transactionId)).toHaveLength(2);
+    expect(
+      raced.filter((row) => row.transactionId === first.transactionId),
+    ).toHaveLength(2);
     const second = await pay.charge(seller.id, {
       amount: 150,
       idempotencyKey: `order-${orderId}`,
@@ -224,7 +231,11 @@ suite('order to payout against postgres', () => {
     const fulfilment = await prisma.supplier_fulfilments.findFirst({
       where: { order_id: orderId },
     });
-    await commerce.supplierDecision(supplierUser.id, fulfilment!.id, 'accepted');
+    await commerce.supplierDecision(
+      supplierUser.id,
+      fulfilment!.id,
+      'accepted',
+    );
 
     const cargoCharge = await pay.charge(seller.id, {
       amount: 20,
@@ -269,7 +280,9 @@ suite('order to payout against postgres', () => {
       where: { id: supplierWallet.id },
     });
     expect(Number(supplierAfter?.balance)).toBe(100);
-    const escrowAfter = await prisma.wallets.findUnique({ where: { id: escrow.id } });
+    const escrowAfter = await prisma.wallets.findUnique({
+      where: { id: escrow.id },
+    });
     const paidOut = await prisma.payout_releases.count({
       where: { status: 'paid', subject_id: { in: [orderId, shipmentId] } },
     });
