@@ -4,7 +4,8 @@
  * regardless of when cash moves.
  *
  * Kenya tax is configurable and OFF until confirmed:
- *   BI_TAX_MODE = none | vat | turnover   (default: none)
+ *   BI_TAX_MODE = none | accrual | vat | turnover   (default: none;
+ *   'accrual' = accrual-basis report with tax off, same as none)
  *   BI_VAT_RATE_PCT default 16, BI_TURNOVER_TAX_RATE_PCT default 1.5
  * When BI_TAX_MODE is unset the report shows VAT 16% as the suggested
  * default but applies nothing.
@@ -100,4 +101,37 @@ export function accrualPnl(
     tax: { mode: cfg.mode, ratePct, amount: r2(taxAmount), note },
     netProfit: r2(grossProfit - expenses - taxAmount),
   };
+}
+
+/**
+ * Accrual entries from a seller's completed sales: gross amount is revenue
+ * and the FΛЯM fee charged is an expense, both recognised when the sale
+ * completed. Refunds reduce revenue when they succeed.
+ */
+export function entriesFromSales(
+  rows: Array<{
+    amount: unknown;
+    fee: unknown;
+    status: string | null;
+    created_at: Date | null;
+  }>,
+  refunds: Array<{ amount: unknown; created_at: Date | null }> = [],
+): AccrualEntry[] {
+  const out: AccrualEntry[] = [];
+  const ok = new Set(['completed', 'success', 'succeeded']);
+  for (const r of rows) {
+    if (!r.created_at || !ok.has((r.status ?? '').toLowerCase())) continue;
+    const gross = Number(r.amount ?? 0);
+    const fee = Number(r.fee ?? 0);
+    if (Number.isFinite(gross) && gross > 0)
+      out.push({ kind: 'revenue', amount: gross, recognisedAt: r.created_at });
+    if (Number.isFinite(fee) && fee > 0)
+      out.push({ kind: 'expense', amount: fee, recognisedAt: r.created_at });
+  }
+  for (const f of refunds) {
+    const a = Number(f.amount ?? 0);
+    if (f.created_at && Number.isFinite(a) && a > 0)
+      out.push({ kind: 'revenue', amount: -a, recognisedAt: f.created_at });
+  }
+  return out;
 }

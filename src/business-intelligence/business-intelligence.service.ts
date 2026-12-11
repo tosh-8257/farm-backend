@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../database/prisma.service';
 import { BusinessAccessService } from '../business-ops/business-access.service';
 import { BusinessFinanceService } from '../business-ops/business-finance.service';
+import { accrualPnl, entriesFromSales, taxConfig } from './accrual-pnl';
 import { BI_NOT_YET_INCLUDED, BI_RANGES, BiTxRow, summarize } from './bi-rules';
 
 const TX_SELECT = {
@@ -93,6 +94,12 @@ export class BusinessIntelligenceService {
               note: 'Recorded split only. Not counted as income until it is paid to you.',
             }
           : null,
+        pnl: accrualPnl(
+          entriesFromSales(rows),
+          since,
+          new Date(),
+          taxConfig(process.env),
+        ),
         basis:
           'Completed FARM sales only. Pending and failed payments are not counted.',
         not_yet_included: BI_NOT_YET_INCLUDED,
@@ -130,6 +137,16 @@ export class BusinessIntelligenceService {
       _sum: { amount: true },
       _count: true,
     });
+    const refundRows = await this.prisma.payment_refunds.findMany({
+      where: {
+        business_id: bid,
+        live_mode: true,
+        status: 'succeeded',
+        created_at: { gte: since },
+      },
+      select: { amount: true, created_at: true },
+      take: 5000,
+    });
     const s = summarize(rows, bucket);
     const refunded = Number(refunds._sum.amount ?? 0);
     return {
@@ -142,6 +159,12 @@ export class BusinessIntelligenceService {
         ...s,
         refunds: { count: refunds._count, amount: refunded },
         net_after_refunds: Math.round((s.income.net - refunded) * 100) / 100,
+        pnl: accrualPnl(
+          entriesFromSales(rows, refundRows),
+          since,
+          new Date(),
+          taxConfig(process.env),
+        ),
         basis:
           'Completed FARM sales only. Pending and failed payments are not counted.',
         not_yet_included: BI_NOT_YET_INCLUDED,
