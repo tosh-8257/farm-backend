@@ -15,7 +15,8 @@ export function depositFeePassthroughEnabled(env: NodeJS.ProcessEnv): boolean {
 
 /**
  * Rails whose credit path actually deducts the fee. Only rails listed in
- * DEPOSIT_FEE_METHODS (default: crypto, the only wired rail) charge or quote
+ * DEPOSIT_FEE_METHODS (default: crypto = NOWPayments deposits, the only wired
+ * rail; direct receipts on a user's Algorand address are never charged) charge or quote
  * a fee, so the quote never shows a fee the credit would not take.
  */
 export const WIRED_DEPOSIT_FEE_METHODS: readonly DepositMethod[] = ['crypto'];

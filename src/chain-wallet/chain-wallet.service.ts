@@ -8,8 +8,6 @@ import {
 import { Prisma } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Interval } from '@nestjs/schedule';
-import { FeesService } from '../fees/fees.service';
-import { DEPOSIT_FEE_KEY, depositFeeEnabledFor } from '../fees/deposit-fee';
 import { PrismaService } from '../database/prisma.service';
 import { generateTxReference } from '../common/utils/reference.util';
 import { AlgorandWalletClient } from './algorand-wallet.client';
@@ -69,19 +67,14 @@ export class ChainWalletService {
     private readonly chain: AlgorandWalletClient,
     private readonly rates: RateService,
     @Optional() private readonly notifications?: NotificationsService,
-    @Optional() private readonly fees?: FeesService,
   ) {}
 
-  /** Crypto deposit fee in FARM (0 unless the crypto rail is switched on). */
-  private async cryptoDepositFee(farm: number, d: any): Promise<number> {
-    if (d.asset_symbol === 'FARM' || d.business_wallet_id) return 0;
-    if (!this.fees || !depositFeeEnabledFor('crypto', process.env)) return 0;
-    const fee = await this.fees.fee(
-      DEPOSIT_FEE_KEY.crypto,
-      farm,
-      FARM_DECIMALS,
-    );
-    return Number.isFinite(fee) && fee > 0 && fee < farm ? fee : 0;
+  /**
+   * Direct receipts on the user's own Algorand address are never charged a
+   * deposit fee (the crypto fee applies to NOWPayments deposits only).
+   */
+  private cryptoDepositFee(): number {
+    return 0;
   }
 
   /** DEPOSIT_FEE_WALLET_ID, else the super admin wallet (as other fees). */
@@ -729,7 +722,7 @@ export class ChainWalletService {
     const farm =
       Math.floor(usdc * rate.rate * 10 ** FARM_DECIMALS) / 10 ** FARM_DECIMALS;
     if (!(farm > 0)) return false;
-    const depositFee = await this.cryptoDepositFee(farm, d);
+    const depositFee = this.cryptoDepositFee();
     const net =
       Math.round((farm - depositFee) * 10 ** FARM_DECIMALS) /
       10 ** FARM_DECIMALS;

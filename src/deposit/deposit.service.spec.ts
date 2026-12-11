@@ -104,6 +104,9 @@ describe('DepositService', () => {
       minimumAmount: 0.00001,
       minimumUsd: 1.5,
       minimumDepositUsd: 2,
+      farmGross: null,
+      depositFee: 0,
+      farmCredited: null,
     });
   });
 
