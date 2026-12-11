@@ -42,3 +42,28 @@ describe('accrual P&L', () => {
     expect(p.tax.amount).toBe(17.4);
   });
 });
+
+describe('entriesFromSales', () => {
+  const { entriesFromSales, accrualPnl, taxConfig } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('./accrual-pnl') as typeof import('./accrual-pnl');
+  it('counts completed sales as revenue and fees as expenses', () => {
+    const at = new Date('2026-12-01T10:00:00Z');
+    const e = entriesFromSales(
+      [
+        { amount: 100, fee: 1.5, status: 'completed', created_at: at },
+        { amount: 50, fee: 1, status: 'pending', created_at: at },
+      ],
+      [{ amount: 10, created_at: at }],
+    );
+    const p = accrualPnl(
+      e,
+      new Date('2026-11-01'),
+      new Date('2026-12-31'),
+      taxConfig({ BI_TAX_MODE: 'accrual' }),
+    );
+    expect(p.revenue).toBe(90);
+    expect(p.expenses).toBe(1.5);
+    expect(p.tax.amount).toBe(0);
+  });
+});
