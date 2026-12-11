@@ -10,6 +10,7 @@ import { ModuleRef } from '@nestjs/core';
 import { scheduleCustodialWallet } from '../chain-wallet/schedule-custodial-wallet';
 import { FeesService } from '../fees/fees.service';
 import { FEE_KEYS } from '../fees/fee-defaults';
+import { ReferralRewardsService } from '../referral-rewards/referral-rewards.service';
 import {
   addGroup,
   applyFeeRows,
@@ -45,6 +46,17 @@ export class AdminService {
     @Optional() private readonly fees?: FeesService,
     @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /** Referral rewards hook (resolved lazily; absent in narrow unit tests). */
+  private referralRewards(): ReferralRewardsService | null {
+    try {
+      return (
+        this.moduleRef?.get(ReferralRewardsService, { strict: false }) ?? null
+      );
+    } catch {
+      return null;
+    }
+  }
 
   async getDashboardStats() {
     const [
@@ -712,6 +724,10 @@ export class AdminService {
         new_values: dto as any,
       },
     });
+
+    if (merchant.user_id && dto.status === 'approved') {
+      this.referralRewards()?.evaluateQuietly(merchant.user_id);
+    }
 
     if (merchant.user_id) {
       const approved = dto.status === 'approved';
@@ -1644,6 +1660,9 @@ export class AdminService {
       where: { id: doc.user_id! },
       data: { kyc_status: dto.status as any, kyc_level: kycLevel },
     });
+    if (dto.status === 'verified') {
+      this.referralRewards()?.evaluateQuietly(doc.user_id);
+    }
 
     // Log the action
     await this.prisma.audit_logs.create({

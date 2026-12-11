@@ -6,6 +6,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { UserThrottlerGuard } from './common/guards/user-throttler.guard';
 import { DatabaseModule } from './database/database.module';
 import { FeesModule } from './fees/fees.module';
+import { ReferralRewardsModule } from './referral-rewards/referral-rewards.module';
 import { PrismaModule } from './database/prisma.module';
 import { RedisModule } from './common/redis/redis.module';
 import { CacheModule } from './common/cache/cache.module';
@@ -115,6 +116,7 @@ import { IdempotencyMiddleware } from './common/middleware/idempotency.middlewar
     BullModule.registerQueue({ name: 'expiry-tasks' }),
     DatabaseModule,
     FeesModule,
+    ReferralRewardsModule,
     PrismaModule,
     RedisModule,
     CacheModule,

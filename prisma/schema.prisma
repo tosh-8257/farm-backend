@@ -3088,3 +3088,35 @@ model onchain_withdrawals {
   @@index([status, next_attempt_at])
   @@index([created_at])
 }
+
+/// Referral rewards: one row per (referred user, milestone). status is
+/// accrued | paid | blocked. Rewards are paid from a configured treasury in
+/// the configured asset (FAM once it exists); never minted.
+model referral_rewards {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  referrer_user_id String    @db.Uuid
+  referred_user_id String    @db.Uuid
+  milestone        String    @db.VarChar(20)
+  amount           Decimal   @db.Decimal(30, 6)
+  asset            String    @db.VarChar(10)
+  payout_source    String?   @db.VarChar(64)
+  status           String    @default("accrued") @db.VarChar(20)
+  blocked_reason   String?   @db.VarChar(64)
+  payout_reference String?   @db.VarChar(128)
+  paid_at          DateTime? @db.Timestamptz(6)
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([referred_user_id, milestone], map: "referral_rewards_referred_milestone_key")
+  @@index([referrer_user_id, created_at], map: "referral_rewards_referrer_idx")
+}
+
+/// Admin-editable referral reward amounts (single row, id = 1).
+model referral_reward_config {
+  id              Int      @id @default(1)
+  personal_amount Decimal  @default(20) @db.Decimal(30, 6)
+  merchant_amount Decimal  @default(50) @db.Decimal(30, 6)
+  business_amount Decimal  @default(130) @db.Decimal(30, 6)
+  updated_by      String?  @db.Uuid
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+}
