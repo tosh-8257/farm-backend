@@ -10,6 +10,9 @@ export const FEE_KEYS = [
   'project_listing',
   'received_chain',
   'agent_payment',
+  'deposit_mobile_money',
+  'deposit_card',
+  'deposit_crypto',
 ] as const;
 export type FeeKey = (typeof FEE_KEYS)[number];
 
@@ -24,6 +27,11 @@ export const FEE_DEFAULTS: Record<FeeKey, number> = {
   project_listing: 15,
   received_chain: 0,
   agent_payment: 0,
+  // Deposit pass-through fees. Only charged when
+  // DEPOSIT_FEE_PASSTHROUGH_ENABLED=true (off by default).
+  deposit_mobile_money: 1.5,
+  deposit_card: 2.9,
+  deposit_crypto: 1.5,
 };
 
 /** Code default, overridable with FEE_<KEY>_PCT (0-100). */

@@ -11,6 +11,14 @@ export class FeesController {
     return this.fees.publicSchedule();
   }
 
+  @Get('deposit-quote')
+  depositQuote(
+    @Query('method') method: string,
+    @Query('amount') amount: string,
+  ) {
+    return this.fees.depositQuote(method, Number(amount));
+  }
+
   @Get('quote')
   quote(@Query('type') type: string, @Query('amount') amount: string) {
     return this.fees.quote(type, Number(amount));
