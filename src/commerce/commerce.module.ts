@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AdminCommerceMonitorController } from './admin-commerce-monitor.controller';
 import { AuditModule } from '../common/audit/audit.module';
 import { PayoutModule } from '../payouts/payout.module';
 import { EscrowModule } from './escrow.module';
@@ -55,6 +56,7 @@ import {
     CurrencyModule,
   ],
   controllers: [
+    AdminCommerceMonitorController,
     SupplierController,
     MerchantDropshipController,
     AdminSuppliersController,
