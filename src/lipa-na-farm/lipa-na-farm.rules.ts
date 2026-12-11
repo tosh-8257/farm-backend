@@ -160,3 +160,39 @@ export function describeTarget(t: {
     return `Paybill ${t.destination} acc ${t.account_reference ?? ''}`.trim();
   return `M-Pesa ${t.destination}`;
 }
+
+/**
+ * Name Paystack itself resolved for a transfer recipient
+ * (recipient.details.account_name). Our own label in recipient.name is
+ * never treated as verified. Returns null when absent.
+ */
+export function providerRecipientName(recipient: unknown): string | null {
+  if (!recipient || typeof recipient !== 'object') return null;
+  const details = (recipient as { details?: unknown }).details;
+  if (!details || typeof details !== 'object') return null;
+  const name = (details as { account_name?: unknown }).account_name;
+  if (typeof name !== 'string') return null;
+  const trimmed = name.trim().slice(0, 120);
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+type NamedTarget = {
+  kind: string;
+  destination: string;
+  account_reference?: string | null;
+  recipient_name?: string | null;
+  name_verified?: boolean | null;
+};
+
+/** "Jane Shop (Till 123)" when verified; "Jane (saved name, Till 123)" when not; number only when no name. */
+export function payeeLabelFor(p: NamedTarget): string {
+  const target = describeTarget(p);
+  if (!p.recipient_name) return target;
+  return p.name_verified
+    ? `${p.recipient_name} (${target})`
+    : `${p.recipient_name} (saved name, ${target})`;
+}
+
+export function lipaHistoryDescription(p: NamedTarget): string {
+  return `Lipa na FARM — ${payeeLabelFor(p)}`.slice(0, 255);
+}
