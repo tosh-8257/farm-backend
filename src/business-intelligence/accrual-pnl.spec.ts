@@ -1,3 +1,11 @@
+import * as pnlMod from './accrual-pnl';
+const accrualPnlForVat = (e: pnlMod.AccrualEntry[]) =>
+  pnlMod.accrualPnl(
+    e,
+    new Date('2026-12-01'),
+    new Date('2026-12-31'),
+    pnlMod.taxConfig({ BI_TAX_MODE: 'vat' }),
+  );
 import { accrualPnl, taxConfig } from './accrual-pnl';
 
 const d = (s: string) => new Date(s);
@@ -65,5 +73,18 @@ describe('entriesFromSales', () => {
     expect(p.revenue).toBe(90);
     expect(p.expenses).toBe(1.5);
     expect(p.tax.amount).toBe(0);
+  });
+});
+
+describe('Kenya VAT 16%', () => {
+  it('extracts output VAT from VAT-inclusive sales', () => {
+    const at = new Date('2026-12-05T00:00:00Z');
+    const p = accrualPnlForVat([
+      { kind: 'revenue', amount: 1160, recognisedAt: at },
+    ]);
+    expect(p.tax.amount).toBe(160);
+    expect(p.revenueExVat).toBe(1000);
+    expect(p.netProfit).toBe(1000);
+    expect(p.tax.ratePct).toBe(16);
   });
 });

@@ -54,6 +54,8 @@ export interface PnL {
   grossProfit: number;
   expenses: number;
   tax: { mode: TaxMode; ratePct: number; amount: number; note: string };
+  /** Revenue + fee income with VAT removed (equals gross when VAT is off). */
+  revenueExVat: number;
   netProfit: number;
 }
 
@@ -83,7 +85,7 @@ export function accrualPnl(
     ratePct = cfg.vatRatePct;
     // Revenue is VAT-inclusive; output VAT = gross * r / (100 + r).
     taxAmount = ((revenue + feeIncome) * ratePct) / (100 + ratePct);
-    note = `Output VAT ${ratePct}% (VAT-inclusive revenue). Input VAT not netted.`;
+    note = `Kenya VAT ${ratePct}%: sales treated as VAT-inclusive, output VAT = sales × ${ratePct}/${100 + ratePct}. Input VAT on costs is not netted.`;
   } else if (cfg.mode === 'turnover') {
     ratePct = cfg.turnoverRatePct;
     taxAmount = ((revenue + feeIncome) * ratePct) / 100;
@@ -99,6 +101,9 @@ export function accrualPnl(
     grossProfit: r2(grossProfit),
     expenses: r2(expenses),
     tax: { mode: cfg.mode, ratePct, amount: r2(taxAmount), note },
+    revenueExVat: r2(
+      revenue + feeIncome - (cfg.mode === 'vat' ? taxAmount : 0),
+    ),
     netProfit: r2(grossProfit - expenses - taxAmount),
   };
 }
