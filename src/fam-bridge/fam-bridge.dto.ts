@@ -1,5 +1,13 @@
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsNumber, IsString, Matches, Min } from 'class-validator';
+import {
+  IsIn,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { FAM_PEER_KEYS, FamPeerKey } from './fam-bridge.config';
 
 export type FamChainKey = 'ALGORAND' | FamPeerKey;
@@ -69,6 +77,12 @@ export class FamBridgeSendDto {
   @IsString()
   @Matches(/^0x[0-9a-fA-F]{40}$/, { message: 'recipient must be a 0x address' })
   recipient!: string;
+
+  /** Same as the Idempotency-Key header (for clients that cannot set headers). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  idempotency_key?: string;
 }
 
 export class FamBridgeRegisterDto {

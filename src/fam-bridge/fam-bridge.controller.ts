@@ -42,7 +42,7 @@ export class FamBridgeController {
     @Body() b: FamBridgeSendDto,
     @Headers('idempotency-key') idem?: string,
   ) {
-    return this.transfers.send(u.id, b, idem);
+    return this.transfers.send(u.id, b, idem ?? b.idempotency_key);
   }
 
   /** Register an EVM source tx so the relayer redeems it automatically. */
