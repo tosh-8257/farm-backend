@@ -21,6 +21,8 @@ export interface RevenueFilter {
   provider?: string;
   country?: string;
   currency?: string;
+  /** day | week | month | year buckets for the summary. */
+  period?: string;
 }
 
 interface RevenueRow {
@@ -199,6 +201,9 @@ export class FeeAdminService {
                     THEN (t.metadata->>'provider_cost')::numeric
                     WHEN (t.metadata->>'provider_fee') ~ '^[0-9]+(\\.[0-9]+)?$'
                     THEN (t.metadata->>'provider_fee')::numeric
+                    WHEN upper(COALESCE(t.metadata->>'provider_cost_currency', '')) = 'KES'
+                     AND (t.metadata->>'provider_cost_fiat') ~ '^[0-9]+(\\.[0-9]+)?$'
+                    THEN (t.metadata->>'provider_cost_fiat')::numeric
                     ELSE 0 END AS provider_cost,
                t.fee_version_id::text AS fee_version_id
           FROM transactions t
@@ -260,8 +265,43 @@ export class FeeAdminService {
       total.net = round2(total.net + r.net);
     }
     const { from, to } = this.range(f);
+    const period = ['day', 'week', 'month', 'year'].includes(f.period ?? '')
+      ? (f.period as string)
+      : 'day';
+    const bucket = (d: Date) => {
+      const x = new Date(d);
+      if (period === 'year') return `${x.getUTCFullYear()}`;
+      if (period === 'month') return x.toISOString().slice(0, 7);
+      if (period === 'week') {
+        const day = (x.getUTCDay() + 6) % 7;
+        x.setUTCDate(x.getUTCDate() - day);
+      }
+      return x.toISOString().slice(0, 10);
+    };
+    const periods = new Map<
+      string,
+      { gross: number; provider_cost: number; net: number; count: number }
+    >();
+    for (const r of rows) {
+      const k = bucket(new Date(r.created_at));
+      const cur = periods.get(k) ?? {
+        gross: 0,
+        provider_cost: 0,
+        net: 0,
+        count: 0,
+      };
+      cur.gross = round2(cur.gross + r.gross);
+      cur.provider_cost = round2(cur.provider_cost + r.provider_cost);
+      cur.net = round2(cur.net + r.net);
+      cur.count += 1;
+      periods.set(k, cur);
+    }
     return {
       data: {
+        period,
+        by_period: [...periods.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, v]) => ({ key, ...v })),
         from: from.toISOString(),
         to: to.toISOString(),
         total,
@@ -269,7 +309,7 @@ export class FeeAdminService {
         by_provider: by('provider'),
         by_country: by('country'),
         by_currency: by('currency'),
-        note: 'Gross = FΛЯM fee on completed transactions. Provider cost = recorded provider charge (metadata.provider_cost / provider_fee), 0 when not recorded yet.',
+        note: 'Gross = FΛЯM fee on completed transactions. Provider cost = recorded provider charge (metadata.provider_cost / provider_fee, or the Paystack webhook fee in KES at 1 FARM = 1 KES), 0 when not recorded yet.',
       },
     };
   }

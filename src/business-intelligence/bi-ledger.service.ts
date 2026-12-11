@@ -11,8 +11,11 @@ import {
   balanceSheet,
   buildLines,
   cashFlow,
+  farmIncomeLines,
   journalCsv,
   monthlyPnl,
+  openItems,
+  taxSummary,
 } from './bi-ledger-rules';
 
 export interface PostEntryDto extends EntryInput {
@@ -219,6 +222,120 @@ export class BiLedgerService {
   async cashFlow(scope: string, from?: string, to?: string) {
     const { f, t } = this.range(from, to);
     return { data: cashFlow(await this.posted(scope, t), f, t) };
+  }
+
+  /**
+   * Posts completed FΛЯM sales (QR, payment link, invoice: merchant_payment)
+   * into the books once each (idempotency key tx:<id>). Pending or failed
+   * transactions are never posted. Safe to call repeatedly.
+   */
+  async syncIncome(scope: string, userId: string) {
+    const since = new Date(Date.now() - 365 * 86400000);
+    let where: Record<string, unknown>;
+    if (scope.startsWith('biz:')) {
+      const bid = scope.slice(4);
+      where = { metadata: { path: ['business_id'], equals: bid } };
+    } else {
+      const w = await this.prisma.wallets.findFirst({
+        where: { user_id: userId, is_active: true, wallet_type: 'user' },
+        select: { id: true },
+      });
+      if (!w) return { data: { posted: 0, checked: 0 } };
+      where = { receiver_wallet_id: w.id };
+    }
+    const txs = await this.prisma.transactions.findMany({
+      where: {
+        ...where,
+        transaction_type: 'merchant_payment',
+        status: 'completed',
+        created_at: { gte: since },
+      },
+      select: {
+        id: true,
+        amount: true,
+        fee: true,
+        created_at: true,
+        transaction_reference: true,
+        payment_channel: true,
+      },
+      orderBy: { created_at: 'asc' },
+      take: 2000,
+    });
+    if (!txs.length) return { data: { posted: 0, checked: 0 } };
+    const existing = new Set(
+      (
+        await this.prisma.bi_journal.findMany({
+          where: {
+            scope_key: scope,
+            idempotency_key: { in: txs.map((t) => `tx:${t.id}`) },
+          },
+          select: { idempotency_key: true },
+        })
+      ).map((e) => e.idempotency_key),
+    );
+    let posted = 0;
+    for (const t of txs) {
+      const key = `tx:${t.id}`;
+      if (existing.has(key)) continue;
+      const lines = farmIncomeLines(Number(t.amount), Number(t.fee ?? 0));
+      if (!lines.length) continue;
+      try {
+        await this.prisma.bi_journal.create({
+          data: {
+            scope_key: scope,
+            entry_date: t.created_at ?? new Date(),
+            kind: 'farm_income',
+            memo: `FΛЯM ${t.payment_channel ?? 'sale'} ${t.transaction_reference}`.slice(
+              0,
+              200,
+            ),
+            idempotency_key: key,
+            created_by: userId,
+            lines: { create: lines },
+          },
+        });
+        posted += 1;
+      } catch {
+        // Unique key race: already posted by another request.
+      }
+    }
+    return { data: { posted, checked: txs.length } };
+  }
+
+  async receivables(scope: string, account: '1100' | '2000') {
+    const rows = await this.prisma.bi_journal.findMany({
+      where: { scope_key: scope, lines: { some: { account_code: account } } },
+      include: { lines: true },
+      take: 20000,
+    });
+    return {
+      data: openItems(
+        rows.map((j) => ({
+          counterparty: j.counterparty,
+          lines: j.lines.map((l) => ({
+            account_code: l.account_code,
+            debit: Number(l.debit),
+            credit: Number(l.credit),
+          })),
+        })),
+        account,
+      ),
+    };
+  }
+
+  async tax(scope: string, from?: string, to?: string) {
+    const { f, t } = this.range(from, to);
+    const lines = (await this.posted(scope, t)).filter((l) => l.date >= f);
+    const mode = (process.env.BI_TAX_MODE ?? '').toLowerCase();
+    const pct =
+      mode === 'vat' ? Number(process.env.BI_VAT_RATE_PCT ?? 16) || 16 : 0;
+    return {
+      data: {
+        from: f.toISOString().slice(0, 10),
+        to: t.toISOString().slice(0, 10),
+        ...taxSummary(lines, pct),
+      },
+    };
   }
 
   async monthly(scope: string) {

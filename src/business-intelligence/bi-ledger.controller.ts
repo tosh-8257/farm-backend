@@ -97,6 +97,45 @@ export class BiLedgerController {
     );
   }
 
+  /** Posts completed FΛЯM sales into the books (idempotent). */
+  @Post('sync')
+  async sync(@CurrentUser() u: U, @Query('business') b?: string) {
+    return this.books.syncIncome(
+      await this.books.scope(u.id, isBiz(b), false),
+      u.id,
+    );
+  }
+
+  @Get('receivables')
+  async ar(@CurrentUser() u: U, @Query('business') b?: string) {
+    return this.books.receivables(
+      await this.books.scope(u.id, isBiz(b), false),
+      '1100',
+    );
+  }
+
+  @Get('payables')
+  async ap(@CurrentUser() u: U, @Query('business') b?: string) {
+    return this.books.receivables(
+      await this.books.scope(u.id, isBiz(b), false),
+      '2000',
+    );
+  }
+
+  @Get('tax-summary')
+  async tax(
+    @CurrentUser() u: U,
+    @Query('business') b?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.books.tax(
+      await this.books.scope(u.id, isBiz(b), false),
+      from,
+      to,
+    );
+  }
+
   @Get('monthly')
   async monthly(@CurrentUser() u: U, @Query('business') b?: string) {
     return this.books.monthly(await this.books.scope(u.id, isBiz(b), false));

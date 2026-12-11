@@ -33,6 +33,10 @@ export const DEFAULT_CHART: Account[] = [
   { code: '6500', name: 'Utilities', type: 'expense' },
   { code: '6600', name: 'Marketing', type: 'expense' },
   { code: '6700', name: 'Loan interest', type: 'expense' },
+  { code: '6510', name: 'Internet and phone', type: 'expense' },
+  { code: '6800', name: 'Taxes and licences', type: 'expense' },
+  { code: '6900', name: 'Equipment and repairs', type: 'expense' },
+  { code: '6990', name: 'Other expenses', type: 'expense' },
 ];
 
 export const CASH_ACCOUNTS = new Set(['1000', '1010', '1020']);
@@ -54,6 +58,10 @@ export type EntryKind =
   | 'invoice_payment'
   | 'bill'
   | 'bill_payment'
+  | 'customer_refund'
+  | 'supplier_refund'
+  | 'transfer'
+  | 'farm_income'
   | 'custom';
 
 export const ENTRY_KINDS: EntryKind[] = [
@@ -67,6 +75,9 @@ export const ENTRY_KINDS: EntryKind[] = [
   'invoice_payment',
   'bill',
   'bill_payment',
+  'customer_refund',
+  'supplier_refund',
+  'transfer',
   'custom',
 ];
 
@@ -75,6 +86,8 @@ export interface EntryInput {
   amount?: number;
   /** cash 1000 | bank 1010 | wallet 1020 */
   method?: 'cash' | 'bank' | 'wallet';
+  /** Destination for an internal transfer. */
+  to_method?: 'cash' | 'bank' | 'wallet';
   /** Income or expense account code for income/expense/invoice/bill. */
   category?: string;
   lines?: Line[];
@@ -163,6 +176,16 @@ export function buildLines(
     }
     case 'bill_payment':
       return pair('2000', money, a);
+    case 'customer_refund':
+      return pair('4000', money, a);
+    case 'supplier_refund':
+      return pair(money, '5000', a);
+    case 'transfer': {
+      const to = METHOD[e.to_method ?? ''];
+      if (!to || to === money)
+        throw new Error('Pick a different account to move money to.');
+      return pair(to, money, a);
+    }
     default:
       throw new Error('Unknown entry type.');
   }
@@ -234,6 +257,10 @@ const ACTIVITY: Record<string, 'operating' | 'financing' | 'investing'> = {
   loan_repayment: 'financing',
   capital: 'financing',
   draw: 'financing',
+  customer_refund: 'operating',
+  supplier_refund: 'operating',
+  farm_income: 'operating',
+  transfer: 'operating',
   custom: 'operating',
 };
 
@@ -327,4 +354,60 @@ export function journalCsv(
         .join(','),
     ),
   ].join('\n');
+}
+
+/** Journal lines for a completed FΛЯM sale: Dr wallet (net) + Dr fees, Cr sales (gross). */
+export function farmIncomeLines(gross: number, fee: number): Line[] {
+  const g = r2(gross);
+  const f = r2(Math.max(0, Math.min(fee, g)));
+  if (!(g > 0)) return [];
+  const lines: Line[] = [{ account_code: '1020', debit: r2(g - f), credit: 0 }];
+  if (f > 0) lines.push({ account_code: '6100', debit: f, credit: 0 });
+  lines.push({ account_code: '4000', debit: 0, credit: g });
+  return lines;
+}
+
+/** Open receivables / payables by counterparty (positive = still open). */
+export function openItems(
+  entries: Array<{ counterparty: string | null; lines: Line[] }>,
+  account: '1100' | '2000',
+) {
+  const m = new Map<string, number>();
+  for (const e of entries) {
+    for (const l of e.lines) {
+      if (l.account_code !== account) continue;
+      const k = e.counterparty?.trim() || 'Unnamed';
+      const delta =
+        account === '1100' ? l.debit - l.credit : l.credit - l.debit;
+      m.set(k, r2((m.get(k) ?? 0) + delta));
+    }
+  }
+  const rows = [...m.entries()]
+    .filter(([, v]) => v !== 0)
+    .map(([counterparty, open]) => ({ counterparty, open }));
+  rows.sort((a, b) => b.open - a.open);
+  return { total: r2(rows.reduce((s, r) => s + r.open, 0)), rows };
+}
+
+/** Tax summary: output VAT from VAT-inclusive sales plus taxes paid (6800). */
+export function taxSummary(lines: PostedLine[], vatPct: number) {
+  const sales = r2(
+    lines
+      .filter((l) => l.account_code === '4000')
+      .reduce((s, l) => s + l.credit - l.debit, 0),
+  );
+  const taxesPaid = r2(
+    lines
+      .filter((l) => l.account_code === '6800')
+      .reduce((s, l) => s + l.debit - l.credit, 0),
+  );
+  const outputVat = vatPct > 0 ? r2((sales * vatPct) / (100 + vatPct)) : 0;
+  return {
+    vat_rate_pct: vatPct,
+    sales_incl_vat: sales,
+    sales_excl_vat: r2(sales - outputVat),
+    output_vat: outputVat,
+    taxes_paid: taxesPaid,
+    note: 'Estimate for planning. Sales are treated as VAT-inclusive. Check with your tax adviser before filing.',
+  };
 }

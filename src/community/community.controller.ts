@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -69,6 +70,24 @@ export class CommunityController {
     return { data: await this.svc.allocation() };
   }
 
+  @Get('me/rewards')
+  myRewards(@CurrentUser() u: U) {
+    return this.svc.myRewards(u.id);
+  }
+
+  @Post('rewards/:id/dispute')
+  dispute(
+    @CurrentUser() u: U,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() b: Record<string, unknown>,
+  ) {
+    return this.svc.dispute(
+      u.id,
+      id,
+      typeof b?.reason === 'string' ? b.reason : undefined,
+    );
+  }
+
   @Post('activities/:code/claim')
   claim(
     @CurrentUser() u: U,
@@ -118,13 +137,40 @@ export class AdminCommunityController {
 
   @Post('campaigns/:id/status')
   campaignStatus(
+    @CurrentUser() u: U,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() b: Record<string, unknown>,
   ) {
     return this.svc.setCampaignStatus(
       id,
       typeof b.status === 'string' ? b.status : '',
+      u.id,
     );
+  }
+
+  @Post('campaigns/:id')
+  updateCampaign(
+    @CurrentUser() u: U,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() b: Record<string, unknown>,
+  ) {
+    return this.svc.updateCampaign(u.id, id, b);
+  }
+
+  @Post('members/:userId/:action')
+  member(
+    @CurrentUser() u: U,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Param('action') action: string,
+  ) {
+    if (action !== 'hide' && action !== 'restore')
+      throw new BadRequestException('Action must be hide or restore.');
+    return this.svc.setMemberHidden(u.id, userId, action === 'hide');
+  }
+
+  @Get('audit')
+  audit(@Query('page') page?: string) {
+    return this.svc.auditLog(Number(page) || 1);
   }
 
   @Get('rewards')

@@ -452,6 +452,10 @@ export class WebhookService {
       }
     }
 
+    if (event === 'charge.success') {
+      await this.recordPaystackProviderCost(reference, payload);
+    }
+
     const processedSynchronously = await this.tryProcessWebhookSynchronously(
       'paystack',
       event,
@@ -3718,6 +3722,40 @@ export class WebhookService {
       } catch (e) {
         this.logger.debug('Failed to release lock for ivorypay webhook', e);
       }
+    }
+  }
+
+  /**
+   * Records Paystack's actual processing charge (data.fees, minor units) on
+   * the deposit transaction for reconciliation and the revenue dashboard.
+   * Best effort and idempotent; never changes amounts or balances.
+   */
+  private async recordPaystackProviderCost(
+    reference: string,
+    payload: unknown,
+  ) {
+    try {
+      const data = (
+        payload as { data?: { fees?: unknown; currency?: unknown } }
+      )?.data;
+      const fees = Number(data?.fees);
+      if (!reference || !Number.isFinite(fees) || fees < 0) return;
+      const currency =
+        typeof data?.currency === 'string' ? data.currency.slice(0, 5) : null;
+      const patch = JSON.stringify({
+        provider_cost_fiat: Math.round(fees) / 100,
+        provider_cost_currency: currency,
+        provider_cost_source: 'paystack_webhook',
+      });
+      await this.prisma.$executeRaw`
+        UPDATE transactions
+           SET metadata = COALESCE(metadata, '{}'::jsonb) || ${patch}::jsonb
+         WHERE transaction_reference = ${reference}
+           AND (metadata->>'provider_cost_fiat') IS NULL`;
+    } catch (e) {
+      this.logger.warn(
+        `Could not record Paystack provider cost for ${reference}: ${String(e)}`,
+      );
     }
   }
 }
