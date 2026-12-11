@@ -16,12 +16,23 @@ import {
   FeeRule,
 } from './fee-defaults';
 
+import {
+  FeeContext,
+  ScopedFeeRule,
+  activeVersion,
+  matchRule,
+} from './fee-versions';
+
 const TTL_MS = 30_000;
 
 @Injectable()
 export class FeesService {
   private readonly logger = new Logger(FeesService.name);
-  private cache: { at: number; rules: Map<FeeKey, FeeRule> } | null = null;
+  private cache: {
+    at: number;
+    rules: Map<FeeKey, FeeRule>;
+    version: { id: string; rules: ScopedFeeRule[] } | null;
+  } | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -72,8 +83,85 @@ export class FeesService {
         });
       }
     }
-    this.cache = { at: Date.now(), rules: map };
+    // Fee engine v2: an approved version in force overrides the global
+    // (unscoped) rules. No approved version = rates unchanged.
+    const v = await this.currentVersion();
+    if (v) {
+      for (const r of v.rules) {
+        if (r.provider || r.country || r.currency) continue;
+        const base = map.get(r.key);
+        map.set(r.key, {
+          key: r.key,
+          percent: r.percent,
+          flat: r.flat ?? 0,
+          min: r.min ?? 0,
+          max: r.max ?? 0,
+          source: 'version',
+          version_id: v.id,
+          label: base?.label,
+          payer: base?.payer,
+          destination_wallet_id: base?.destination_wallet_id ?? null,
+        });
+      }
+    }
+    this.cache = { at: Date.now(), rules: map, version: v };
     return map;
+  }
+
+  /** Approved fee version in force now (promo first), or null. */
+  async currentVersion(): Promise<{
+    id: string;
+    rules: ScopedFeeRule[];
+  } | null> {
+    if (this.cache && Date.now() - this.cache.at < TTL_MS)
+      return this.cache.version;
+    try {
+      const now = new Date();
+      const rows = await this.prisma.fee_config_versions.findMany({
+        where: {
+          status: 'approved',
+          effective_from: { lte: now },
+          OR: [{ effective_to: null }, { effective_to: { gt: now } }],
+        },
+        take: 20,
+      });
+      const v = activeVersion(rows, now);
+      return v
+        ? {
+            id: v.id,
+            rules: Array.isArray(v.rules)
+              ? (v.rules as unknown as ScopedFeeRule[])
+              : [],
+          }
+        : null;
+    } catch (e) {
+      this.logger.warn(`Fee versions unavailable: ${String(e)}`);
+      return null;
+    }
+  }
+
+  /** Fee with provider/country/currency rules from the version in force. */
+  async feeFor(key: FeeKey, amount: number, ctx: FeeContext = {}, dp = 2) {
+    await this.rules();
+    const v = this.cache?.version ?? null;
+    const scoped = v ? matchRule(v.rules, key, ctx) : null;
+    const rule: FeeRule =
+      scoped && (scoped.provider || scoped.country || scoped.currency)
+        ? {
+            key,
+            percent: scoped.percent,
+            flat: scoped.flat ?? 0,
+            min: scoped.min ?? 0,
+            max: scoped.max ?? 0,
+            source: 'version',
+            version_id: v?.id ?? null,
+          }
+        : await this.rule(key);
+    return {
+      fee: computeFee(rule, amount, dp),
+      rule,
+      version_id: v?.id ?? null,
+    };
   }
 
   async rule(key: FeeKey): Promise<FeeRule> {
@@ -116,14 +204,17 @@ export class FeesService {
     };
   }
 
-  async quote(key: string, amount: number) {
+  async quote(key: string, amount: number, ctx: FeeContext = {}) {
     if (!(FEE_KEYS as readonly string[]).includes(key))
       throw new BadRequestException('Unknown fee type');
     if (!Number.isFinite(amount) || amount <= 0)
       throw new BadRequestException('Amount must be positive');
-    const r = await this.rule(key as FeeKey);
-    const fee = computeFee(r, amount);
-    return { data: { key, amount, percent: r.percent, fee } };
+    const {
+      fee,
+      rule: r,
+      version_id,
+    } = await this.feeFor(key as FeeKey, amount, ctx);
+    return { data: { key, amount, percent: r.percent, fee, version_id } };
   }
 
   creditPlatformInTx(
