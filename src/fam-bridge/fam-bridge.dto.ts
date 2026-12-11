@@ -1,5 +1,9 @@
 import { Transform, Type } from 'class-transformer';
 import { IsIn, IsNumber, IsString, Matches, Min } from 'class-validator';
+import { FAM_PEER_KEYS, FamPeerKey } from './fam-bridge.config';
+
+export type FamChainKey = 'ALGORAND' | FamPeerKey;
+export const FAM_CHAIN_KEYS: FamChainKey[] = ['ALGORAND', ...FAM_PEER_KEYS];
 
 const upper = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim().toUpperCase() : value;
@@ -7,14 +11,14 @@ const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class FamBridgePrepareDto {
-  /** Only ALGORAND -> BASE and BASE -> ALGORAND are supported for now. */
+  /** ALGORAND or any live EVM chain (see GET /fam-bridge/status). */
   @Transform(upper)
-  @IsIn(['ALGORAND', 'BASE'], { message: 'from must be ALGORAND or BASE' })
-  from!: 'ALGORAND' | 'BASE';
+  @IsIn(FAM_CHAIN_KEYS, { message: 'from must be a supported chain' })
+  from!: FamChainKey;
 
   @Transform(upper)
-  @IsIn(['ALGORAND', 'BASE'], { message: 'to must be ALGORAND or BASE' })
-  to!: 'ALGORAND' | 'BASE';
+  @IsIn(FAM_CHAIN_KEYS, { message: 'to must be a supported chain' })
+  to!: FamChainKey;
 
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 6 })
@@ -40,8 +44,8 @@ export class FamBridgePrepareDto {
 
 export class FamBridgeTrackDto {
   @Transform(upper)
-  @IsIn(['ALGORAND', 'BASE'])
-  chain!: 'ALGORAND' | 'BASE';
+  @IsIn(FAM_CHAIN_KEYS, { message: 'chain must be a supported chain' })
+  chain!: FamChainKey;
 
   @Transform(trim)
   @IsString()

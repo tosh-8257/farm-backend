@@ -9,6 +9,7 @@ import {
   evmToUniversal,
   famBridgeConfig,
   FamBridgeConfig,
+  FamPeerChain,
   famToBaseUnits,
   wormholeScanUrl,
 } from './fam-bridge.config';
@@ -20,7 +21,17 @@ export interface FamBridgePublicStatus {
   enabled: boolean;
   network: string;
   asaId: string;
-  chains: { key: string; label: string; evmChainId: number; token: string }[];
+  chains: {
+    key: string;
+    label: string;
+    evmChainId: number;
+    wormholeChainId: number;
+    gasToken: string;
+    token: string;
+    nttManager: string;
+    transceiver: string;
+    explorer: string;
+  }[];
   limits: { minFam: number; maxFamPerTransfer: number };
   /** Variable NAMES that are missing. Empty when ready. Admin only. */
   problems?: string[];
@@ -31,8 +42,20 @@ export interface FamBridgePublicStatus {
  * while bridging. The app hands this plan to Pera (WalletConnect) which builds
  * and signs the NTT transfer with the Folks Finance Wormhole NTT SDK.
  */
+export interface FamPlanChain {
+  key: string;
+  label: string;
+  evmChainId: number;
+  wormholeChainId: number;
+  gasToken: string;
+  tokenAddress: string;
+  nttManagerAddress: string;
+  transceiverAddress: string;
+}
+
 export interface FamBridgePlan {
-  direction: 'ALGORAND_TO_BASE' | 'BASE_TO_ALGORAND';
+  /** e.g. ALGORAND_TO_BASE, ARBITRUM_TO_ALGORAND, BASE_TO_POLYGON. */
+  direction: string;
   amountBaseUnits: string;
   sender: string;
   recipient: string;
@@ -46,12 +69,12 @@ export interface FamBridgePlan {
     nttManagerAppId: string;
     transceiverAppId: string;
   };
-  base: {
-    evmChainId: number;
-    tokenAddress: string;
-    nttManagerAddress: string;
-    transceiverAddress: string;
-  };
+  /** Source-side EVM chain (null when the source is Algorand). */
+  source: FamPlanChain | null;
+  /** Destination-side EVM chain (null when the destination is Algorand). */
+  destination: FamPlanChain | null;
+  /** The EVM chain involved when exactly one side is EVM (kept for older apps). */
+  base: FamPlanChain | null;
   /** Steps the wallet must do, in order. */
   steps: string[];
 }
@@ -86,7 +109,12 @@ export class FamBridgeService {
             key: p.key,
             label: p.label,
             evmChainId: p.evmChainId,
+            wormholeChainId: p.wormholeChainId,
+            gasToken: p.gasToken,
             token: p.tokenAddress,
+            nttManager: p.nttManagerAddress,
+            transceiver: p.transceiverAddress,
+            explorer: `${p.explorerAddress}${p.tokenAddress}`,
           }))
         : [],
       limits: c.limits,
@@ -113,19 +141,26 @@ export class FamBridgeService {
         `Maximum per transfer is ${c.limits.maxFamPerTransfer} FAM`,
       );
 
-    const base = c.peers[0];
-    const toBase = dto.to === 'BASE';
-    if (toBase) {
-      if (!isValidAddress(dto.sender))
-        throw new BadRequestException('sender must be your Algorand address');
-      if (!/^0x[0-9a-fA-F]{40}$/.test(dto.recipient))
-        throw new BadRequestException('recipient must be a 0x address on Base');
-    } else {
-      if (!/^0x[0-9a-fA-F]{40}$/.test(dto.sender))
-        throw new BadRequestException('sender must be your 0x address on Base');
-      if (!isValidAddress(dto.recipient))
-        throw new BadRequestException('recipient must be an Algorand address');
-    }
+    const peer = (k: string) => c.peers.find((p) => p.key === k) ?? null;
+    const src = dto.from === 'ALGORAND' ? null : peer(dto.from);
+    const dst = dto.to === 'ALGORAND' ? null : peer(dto.to);
+    if ((dto.from !== 'ALGORAND' && !src) || (dto.to !== 'ALGORAND' && !dst))
+      throw new BadRequestException('That chain is not available');
+    const isEvm = (a: string) => /^0x[0-9a-fA-F]{40}$/.test(a);
+    const srcName = src ? src.label : 'Algorand';
+    const dstName = dst ? dst.label : 'Algorand';
+    if (src ? !isEvm(dto.sender) : !isValidAddress(dto.sender))
+      throw new BadRequestException(
+        src
+          ? `sender must be your 0x address on ${srcName}`
+          : 'sender must be your Algorand address',
+      );
+    if (dst ? !isEvm(dto.recipient) : !isValidAddress(dto.recipient))
+      throw new BadRequestException(
+        dst
+          ? `recipient must be a 0x address on ${dstName}`
+          : 'recipient must be an Algorand address',
+      );
 
     let amount: bigint;
     try {
@@ -135,19 +170,48 @@ export class FamBridgeService {
     }
 
     const a = c.algorand;
+    const toPlan = (p: FamPeerChain | null): FamPlanChain | null =>
+      p && {
+        key: p.key,
+        label: p.label,
+        evmChainId: p.evmChainId,
+        wormholeChainId: p.wormholeChainId,
+        gasToken: p.gasToken,
+        tokenAddress: p.tokenAddress,
+        nttManagerAddress: p.nttManagerAddress,
+        transceiverAddress: p.transceiverAddress,
+      };
+    const steps: string[] = [];
+    if (!src) {
+      steps.push(
+        'Connect Pera (Algorand account)',
+        'Sign one group: FAM transfer to the NTT token app + NttManager transfer call (a tiny ALGO fee)',
+      );
+    } else {
+      steps.push(
+        `Connect Pera (your 0x account on ${srcName}) — needs a little ${src.gasToken} for gas`,
+        'Approve FAM for the NttManager',
+        'Sign the NttManager transfer',
+      );
+    }
+    steps.push(
+      'Wait for the Wormhole guardians (Base-family chains can take ~15-20 minutes to finalize)',
+      dst
+        ? `Complete the transfer on ${dstName} (redeem the Wormhole message) — needs a little ${dst.gasToken} for gas`
+        : 'Complete the transfer on Algorand (redeem the Wormhole message); your Algorand address must have opted in to FAM',
+    );
+    const evmSide = toPlan(src ?? dst);
     return {
-      direction: toBase ? 'ALGORAND_TO_BASE' : 'BASE_TO_ALGORAND',
+      direction: `${dto.from}_TO_${dto.to}`,
       amountBaseUnits: amount.toString(),
       sender: dto.sender,
       recipient: dto.recipient,
-      recipientUniversal: toBase
-        ? evmToUniversal(dto.recipient)
-        : dto.recipient,
-      sourceWormholeChainId: toBase
-        ? ALGORAND_WORMHOLE_CHAIN_ID
-        : base.wormholeChainId,
-      destinationWormholeChainId: toBase
-        ? base.wormholeChainId
+      recipientUniversal: dst ? evmToUniversal(dto.recipient) : dto.recipient,
+      sourceWormholeChainId: src
+        ? src.wormholeChainId
+        : ALGORAND_WORMHOLE_CHAIN_ID,
+      destinationWormholeChainId: dst
+        ? dst.wormholeChainId
         : ALGORAND_WORMHOLE_CHAIN_ID,
       algorand: {
         asaId: c.asaId.toString(),
@@ -155,24 +219,10 @@ export class FamBridgeService {
         nttManagerAppId: String(a.nttManagerAppId),
         transceiverAppId: String(a.transceiverAppId),
       },
-      base: {
-        evmChainId: base.evmChainId,
-        tokenAddress: base.tokenAddress,
-        nttManagerAddress: base.nttManagerAddress,
-        transceiverAddress: base.transceiverAddress,
-      },
-      steps: toBase
-        ? [
-            'Connect Pera (Algorand account)',
-            'Sign one group: FAM transfer to the NTT token app + NttManager transfer call + relay fee in ALGO',
-            'Wait for Wormhole guardians (usually minutes); FAM arrives on Base automatically',
-          ]
-        : [
-            'Connect Pera (EVM account on Base) — needs a little ETH on Base for gas',
-            'Approve FAM for the NttManager',
-            'Sign the NttManager transfer (relay fee paid in ETH)',
-            'Make sure the Algorand recipient has opted in to FAM',
-          ],
+      source: toPlan(src),
+      destination: toPlan(dst),
+      base: evmSide,
+      steps,
     };
   }
 
@@ -181,10 +231,12 @@ export class FamBridgeService {
     sourceExplorer: string;
   } {
     const c = this.cfg();
-    const sourceExplorer =
-      dto.chain === 'ALGORAND'
-        ? `https://${c.network === 'mainnet' ? '' : 'testnet.'}allo.info/tx/${dto.txId}`
-        : `${c.peers[0].explorerTx}${dto.txId}`;
+    const peer = c.peers.find((p) => p.key === dto.chain);
+    if (dto.chain !== 'ALGORAND' && !peer)
+      throw new BadRequestException('That chain is not available');
+    const sourceExplorer = peer
+      ? `${peer.explorerTx}${dto.txId}`
+      : `https://${c.network === 'mainnet' ? '' : 'testnet.'}allo.info/tx/${dto.txId}`;
     return {
       wormholeScan: wormholeScanUrl(dto.txId, c.network),
       sourceExplorer,

@@ -84,7 +84,9 @@ export const FAM_MAINNET_PEERS: PeerDefault[] = [
   token: FAM_TOKEN,
   // Polygon's NTT contracts landed on different addresses (see note above).
   manager:
-    key === 'POLYGON' ? '0x993416dd909a27c7eC93BB9a331ad853863A27F1' : SHARED_MANAGER,
+    key === 'POLYGON'
+      ? '0x993416dd909a27c7eC93BB9a331ad853863A27F1'
+      : SHARED_MANAGER,
   transceiver:
     key === 'POLYGON'
       ? '0xc483eBc5E885A17a01DbFC3357425f0358f8A937'
