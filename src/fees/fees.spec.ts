@@ -14,6 +14,9 @@ describe('fee schedule', () => {
       project_listing: 15,
       received_chain: 0,
       agent_payment: 0,
+      deposit_mobile_money: 1.5,
+      deposit_card: 2.9,
+      deposit_crypto: 1.5,
     });
     expect(FEE_DEFAULTS.escrow_creation + FEE_DEFAULTS.escrow_release).toBe(3);
   });

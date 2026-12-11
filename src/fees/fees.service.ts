@@ -1,3 +1,9 @@
+import {
+  DEPOSIT_FEE_KEY,
+  depositFeePassthroughEnabled,
+  isDepositMethod,
+  quoteDeposit,
+} from './deposit-fee';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import {
@@ -79,6 +85,22 @@ export class FeesService {
   }
 
   /** Public schedule for apps: rates only, no wallet ids. */
+  /** Fee shown before a deposit; credit = net. Fee 0 while the flag is off. */
+  async depositQuote(method: string, gross: number, dp = 2) {
+    if (!isDepositMethod(method)) {
+      throw new BadRequestException('Unknown deposit method.');
+    }
+    const key = DEPOSIT_FEE_KEY[method];
+    const rule = await this.rule(key);
+    return quoteDeposit(
+      method,
+      gross,
+      depositFeePassthroughEnabled(process.env),
+      (a) => computeFee(rule, a, dp),
+      rule.percent,
+    );
+  }
+
   async publicSchedule() {
     const rules = await this.rules();
     return {
