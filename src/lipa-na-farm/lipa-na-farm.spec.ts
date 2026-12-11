@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { LipaNaFarmService } from './lipa-na-farm.service';
 import {
+  payeeLabelFor,
+  providerRecipientName,
   isLipaReference,
   lipaQuote,
   normalizeKenyanMobile,
@@ -430,6 +432,55 @@ describe('Lipa na FARM', () => {
       USER,
       expect.objectContaining({ type: 'lipa_na_farm_completed' }),
     );
+  });
+
+  it('stores the provider-verified name from transfer.success and shows it in history and the alert', async () => {
+    const t = setup();
+    const res = await t.svc.pay(USER, {
+      ...TILL,
+      idempotencyKey: 'key-00000077',
+      pin: '1234',
+    });
+    const ok = await t.svc.handleTransferWebhook('transfer.success', {
+      reference: res.receipt.reference,
+      amount: 100000,
+      currency: 'KES',
+      transfer_code: 'TRF_name',
+      recipient: {
+        name: 'our label',
+        details: { account_name: 'MAMA MBOGA SHOP' },
+      },
+    });
+    expect(ok).toBe(true);
+    const row = t.state().lipa_payments[0];
+    expect(row.recipient_name).toBe('MAMA MBOGA SHOP');
+    expect(row.name_verified).toBe(true);
+    expect(t.state().transactions[0].description).toBe(
+      'Lipa na FARM — MAMA MBOGA SHOP (Till 247247)',
+    );
+    expect(t.notifications.sendNotification).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({
+        type: 'lipa_na_farm_completed',
+        body: expect.stringContaining('MAMA MBOGA SHOP (Till 247247)'),
+      }),
+    );
+  });
+
+  it('labels names: verified, saved-only, or number only; never uses our own label', () => {
+    const base = { kind: 'till', destination: '247247' };
+    expect(
+      payeeLabelFor({ ...base, recipient_name: 'A', name_verified: true }),
+    ).toBe('A (Till 247247)');
+    expect(
+      payeeLabelFor({ ...base, recipient_name: 'A', name_verified: false }),
+    ).toBe('A (saved name, Till 247247)');
+    expect(payeeLabelFor(base)).toBe('Till 247247');
+    expect(providerRecipientName({ name: 'our label' })).toBeNull();
+    expect(
+      providerRecipientName({ details: { account_name: '  ' } }),
+    ).toBeNull();
+    expect(providerRecipientName(null)).toBeNull();
   });
 
   it('ignores a duplicate transfer.success webhook', async () => {

@@ -20,6 +20,9 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { authorizeSpend, SpendAuth } from '../security/authorize-spend';
 import {
   describeTarget,
+  lipaHistoryDescription,
+  payeeLabelFor,
+  providerRecipientName,
   LIPA_OPEN_STATUSES,
   lipaEnabled,
   lipaFeeBps,
@@ -377,8 +380,10 @@ export class LipaNaFarmService {
             'rejected',
           );
         }
-        const resolvedName =
-          recipient?.details?.account_name || payment.recipient_name || null;
+        // Paystack's account_name is provider-verified; a saved name is not.
+        const providerName = providerRecipientName(recipient);
+        const resolvedName = providerName || payment.recipient_name || null;
+        const nameVerified = providerName ? true : payment.name_verified;
         await this.prisma.lipa_recipients.updateMany({
           where: {
             user_id: payment.user_id,
@@ -390,7 +395,11 @@ export class LipaNaFarmService {
         });
         await this.prisma.lipa_payments.update({
           where: { id: payment.id },
-          data: { recipient_code: recipientCode, recipient_name: resolvedName },
+          data: {
+            recipient_code: recipientCode,
+            recipient_name: resolvedName,
+            name_verified: nameVerified,
+          },
         });
       }
 
@@ -491,7 +500,11 @@ export class LipaNaFarmService {
         : rawReason;
     switch (event) {
       case 'transfer.success':
-        return this.finalize(reference, data?.transfer_code);
+        return this.finalize(
+          reference,
+          data?.transfer_code,
+          providerRecipientName(data?.recipient),
+        );
       case 'transfer.failed':
         return this.release(
           reference,
@@ -516,11 +529,19 @@ export class LipaNaFarmService {
   }
 
   /** transfer.success: debit the held total and book the fee. Exactly once. */
-  async finalize(reference: string, transferCode?: string): Promise<boolean> {
-    const payment = (await this.prisma.lipa_payments.findUnique({
+  async finalize(
+    reference: string,
+    transferCode?: string,
+    verifiedName?: string | null,
+  ): Promise<boolean> {
+    const found = (await this.prisma.lipa_payments.findUnique({
       where: { reference },
     })) as Payment | null;
-    if (!payment) return false;
+    if (!found) return false;
+    // A name in the provider's own success event is verified; use it.
+    const payment: Payment = verifiedName
+      ? { ...found, recipient_name: verifiedName, name_verified: true }
+      : found;
     const total = Number(payment.total);
     const fee = Number(payment.fee);
     const done = await this.prisma.$transaction(async (tx) => {
@@ -530,6 +551,9 @@ export class LipaNaFarmService {
           status: 'completed',
           completed_at: new Date(),
           ...(transferCode ? { transfer_code: transferCode } : {}),
+          ...(verifiedName
+            ? { recipient_name: verifiedName, name_verified: true }
+            : {}),
         },
       });
       if (claim.count !== 1) return false;
@@ -580,7 +604,12 @@ export class LipaNaFarmService {
       if (payment.transaction_id) {
         await tx.transactions.update({
           where: { id: payment.transaction_id },
-          data: { status: 'completed', processed_at: new Date() },
+          data: {
+            status: 'completed',
+            processed_at: new Date(),
+            // History shows who was paid, not only the number.
+            description: lipaHistoryDescription(payment),
+          },
         });
       }
       return true;
@@ -748,9 +777,7 @@ export class LipaNaFarmService {
   }
 
   private payeeLabel(p: Payment) {
-    return p.recipient_name
-      ? `${p.recipient_name} (${describeTarget(p)})`
-      : describeTarget(p);
+    return payeeLabelFor(p);
   }
 
   private async notify(
