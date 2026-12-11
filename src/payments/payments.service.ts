@@ -1,5 +1,8 @@
+import { FeesService } from '../fees/fees.service';
+import { DepositMethod, depositFeeMetadata } from '../fees/deposit-fee';
 import {
   Injectable,
+  Optional,
   BadRequestException,
   Logger,
   NotFoundException,
@@ -30,7 +33,15 @@ export class PaymentsService {
     private cache: CacheService,
     private currencyConversionService: CurrencyConversionService,
     private readonly nowpayments: NowpaymentsService,
+    @Optional() private readonly fees?: FeesService,
   ) {}
+
+  /** Deposit fee split in FARM (fee 0 / net = gross while the flag is off). */
+  private async depositSplit(method: DepositMethod, grossFarm: number) {
+    if (!this.fees) return { fee: 0, net: grossFarm };
+    const q = await this.fees.depositQuote(method, grossFarm);
+    return { fee: q.fee, net: q.net };
+  }
 
   async initiateDeposit(
     userId: string,
@@ -167,15 +178,16 @@ export class PaymentsService {
 
       // No wallet credit occurs during deposit initiation.
       // Wallet balance must only be updated after a successful Paystack webhook.
+      const split = await this.depositSplit('mobile_money', amount_farm);
       const tx = await this.prisma.transactions.create({
         data: {
           transaction_reference: reference,
           receiver_wallet_id: wallet?.id,
           transaction_type: 'deposit',
           status: 'pending',
-          amount: amount_farm,
-          fee: 0,
-          net_amount: amount_farm,
+          amount: split.net,
+          fee: split.fee,
+          net_amount: split.net,
           currency: 'FARM',
           description: `Mobile money deposit via Paystack (${dto.currency} ${dto.amount_fiat})`,
           metadata: {
@@ -187,6 +199,7 @@ export class PaymentsService {
             device_risk: ctx?.deviceRisk ?? null,
             ip: ctx?.ip ?? null,
             payment_method: 'MOBILE_MONEY',
+            ...depositFeeMetadata(split, amount_farm),
           },
         },
       });
@@ -208,8 +221,8 @@ export class PaymentsService {
       await this.prisma.deposit.create({
         data: {
           userId,
-          amount: amount_farm,
-          fee: 0,
+          amount: split.net,
+          fee: split.fee,
           total: amount_farm,
           currency: 'FARM',
           paymentMethod: 'MOBILE_MONEY',
@@ -374,15 +387,16 @@ export class PaymentsService {
         },
       });
 
+      const split = await this.depositSplit('card', amount_farm);
       const tx = await this.prisma.transactions.create({
         data: {
           transaction_reference: reference,
           receiver_wallet_id: wallet?.id,
           transaction_type: 'deposit',
           status: 'pending',
-          amount: amount_farm,
-          fee: 0,
-          net_amount: amount_farm,
+          amount: split.net,
+          fee: split.fee,
+          net_amount: split.net,
           currency: 'FARM',
           description: `Card deposit via Paystack (${dto.currency} ${dto.amount_fiat})`,
           metadata: {
@@ -394,6 +408,7 @@ export class PaymentsService {
             device_risk: ctx?.deviceRisk ?? null,
             ip: ctx?.ip ?? null,
             payment_method: paymentMethod,
+            ...depositFeeMetadata(split, amount_farm),
           },
         },
       });
@@ -415,8 +430,8 @@ export class PaymentsService {
       await this.prisma.deposit.create({
         data: {
           userId,
-          amount: amount_farm,
-          fee: 0,
+          amount: split.net,
+          fee: split.fee,
           total: amount_farm,
           currency: 'FARM',
           paymentMethod,

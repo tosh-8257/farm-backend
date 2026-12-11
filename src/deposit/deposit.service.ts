@@ -9,7 +9,12 @@ import {
   Optional,
 } from '@nestjs/common';
 import { FeesService } from '../fees/fees.service';
-import { DEPOSIT_FEE_KEY, depositFeeEnabledFor } from '../fees/deposit-fee';
+import {
+  DEPOSIT_FEE_KEY,
+  DepositMethod,
+  depositFeeEnabledFor,
+  depositFeeMetadata,
+} from '../fees/deposit-fee';
 import { computeFee, ruleFor } from '../fees/fee-defaults';
 import { PrismaService } from '../database/prisma.service';
 import { PaystackService } from '../paystack/paystack.service';
@@ -332,6 +337,9 @@ export class DepositService {
             amount_farm: netFarm,
             amount_farm_gross: grossFarm,
             deposit_fee: depositFee,
+            ...(depositFee > 0
+              ? { credit_amount: netFarm, deposit_fee_collect: true }
+              : {}),
             amount_usd: priceAmount,
             currency_fiat: 'USD',
             pay_currency: listedPay,
@@ -568,8 +576,19 @@ export class DepositService {
 
     const reference = uuidv4();
     const provider = 'paystack';
-    // Deposits credit and charge exactly the amount entered by the user.
-    const fee = 0;
+    // The user is charged the amount entered (gross). With deposit fee
+    // pass-through on, card (2.9%) and mobile money (1.5%) credit the net.
+    const feeMethod: DepositMethod | null =
+      paymentMethod === 'CARD'
+        ? 'card'
+        : paymentMethod === 'MOBILE_MONEY'
+          ? 'mobile_money'
+          : null;
+    const split =
+      feeMethod && this.fees
+        ? await this.fees.depositQuote(feeMethod, amount)
+        : { fee: 0, net: amount };
+    const fee = split.fee;
     const total = amount;
 
     const depositCurrency =
@@ -578,7 +597,7 @@ export class DepositService {
         : paymentMethod === 'BANK_TRANSFER'
           ? 'KES'
           : dto.currency || 'KES';
-    const depositAmount = amount;
+    const depositAmount = split.net;
     const depositFee = paymentMethod === 'CRYPTO' ? 0 : fee;
     const depositTotal = paymentMethod === 'CRYPTO' ? amount : total;
 
@@ -620,9 +639,9 @@ export class DepositService {
           transaction_reference: reference,
           transaction_type: 'deposit',
           status: 'pending',
-          amount: total,
-          fee: 0,
-          net_amount: total,
+          amount: split.net,
+          fee,
+          net_amount: split.net,
           currency: depositCurrency,
           description: cleanTransactionDescription(
             `${paymentMethod} deposit via ${provider.toUpperCase()} (${depositCurrency} ${total})`,
@@ -635,6 +654,7 @@ export class DepositService {
             user_id: userId,
             payment_method: paymentMethod,
             deposit_id: deposit.id,
+            ...depositFeeMetadata(split, amount),
           },
         },
       });
@@ -1779,7 +1799,10 @@ export class DepositService {
         status: 'completed',
         created_at: { gte: since },
         fee: { gt: 0 },
-        metadata: { path: ['provider'], equals: 'nowpayments' },
+        OR: [
+          { metadata: { path: ['deposit_fee_collect'], equals: true } },
+          { metadata: { path: ['provider'], equals: 'nowpayments' } },
+        ],
       },
       select: { id: true, fee: true, transaction_reference: true },
       take: 100,
@@ -1809,7 +1832,7 @@ export class DepositService {
             amount: fee,
             balance_before: Number(w.balance ?? 0),
             balance_after: Number(w.balance ?? 0) + fee,
-            description: `NOWPayments crypto deposit fee — ref: ${t.transaction_reference}`,
+            description: `Deposit fee — ref: ${t.transaction_reference}`,
             category: 'deposit_fee',
           },
         });

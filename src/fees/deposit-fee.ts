@@ -19,7 +19,11 @@ export function depositFeePassthroughEnabled(env: NodeJS.ProcessEnv): boolean {
  * rail; direct receipts on a user's Algorand address are never charged) charge or quote
  * a fee, so the quote never shows a fee the credit would not take.
  */
-export const WIRED_DEPOSIT_FEE_METHODS: readonly DepositMethod[] = ['crypto'];
+export const WIRED_DEPOSIT_FEE_METHODS: readonly DepositMethod[] = [
+  'crypto',
+  'card',
+  'mobile_money',
+];
 
 export function depositFeeEnabledFor(
   method: DepositMethod,
@@ -29,7 +33,7 @@ export function depositFeeEnabledFor(
   const raw = env.DEPOSIT_FEE_METHODS?.trim();
   const listed = raw
     ? raw.split(',').map((m) => m.trim().toLowerCase())
-    : ['crypto'];
+    : [...WIRED_DEPOSIT_FEE_METHODS];
   return listed.includes(method) && WIRED_DEPOSIT_FEE_METHODS.includes(method);
 }
 
@@ -69,4 +73,24 @@ export function quoteDeposit(
 
 export function isDepositMethod(v: string): v is DepositMethod {
   return v === 'mobile_money' || v === 'card' || v === 'crypto';
+}
+
+/**
+ * Metadata stored on a fee-bearing deposit transaction. `credit_amount` is
+ * what every credit path credits (see resolveDepositCreditAmount); the
+ * provider still charges the gross, so amount_fiat stays the gross for
+ * provider amount checks. `deposit_fee_collect` lets the collector move the
+ * fee to the fee wallet once the deposit completes.
+ */
+export function depositFeeMetadata(
+  split: { fee: number; net: number },
+  grossFarm: number,
+): Record<string, number | boolean> {
+  if (!(split.fee > 0)) return {};
+  return {
+    credit_amount: split.net,
+    deposit_fee: split.fee,
+    amount_farm_gross: grossFarm,
+    deposit_fee_collect: true,
+  };
 }
