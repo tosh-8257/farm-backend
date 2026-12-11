@@ -95,3 +95,48 @@ export function payoutConfig(env: NodeJS.ProcessEnv): {
   }
   return { asset, source, ready: true, reason: null };
 }
+
+/** Secondary (tier-2) rewards: your referral's referrals earn you a share. */
+export function tier2Enabled(env: NodeJS.ProcessEnv): boolean {
+  return (
+    referralRewardsEnabled(env) &&
+    (env.REFERRAL_TIER2_ENABLED ?? '').toLowerCase() === 'true'
+  );
+}
+
+export function tier2Pct(env: NodeJS.ProcessEnv): number {
+  const n = Number(env.REFERRAL_TIER2_PCT ?? '');
+  return Number.isFinite(n) && n > 0 && n <= 50 ? n : 10;
+}
+
+export const TIER2_PREFIX = 't2_';
+
+export function tier2Milestone(m: string): string {
+  return `${TIER2_PREFIX}${m}`;
+}
+
+/** Tier-2 amount, rounded down to FAM's 6 decimals. */
+export function tier2Amount(primary: number, pct: number): number {
+  return Math.floor(primary * pct * 1e4) / 1e6;
+}
+
+/**
+ * Why a tier-2 reward must not be created, or null when it is fine.
+ * a = grand-referrer (gets the tier-2), b = direct referrer, c = new user.
+ */
+export function tier2BlockReason(p: {
+  a: { id: string; phone: string | null } | null;
+  b: { id: string; phone: string | null };
+  c: { id: string; phone: string | null };
+}): string | null {
+  if (!p.a) return 'no_grand_referrer';
+  if (p.a.id === p.b.id || p.a.id === p.c.id || p.b.id === p.c.id)
+    return 'cycle';
+  const ph = (x: string | null) => (x ?? '').replace(/\D/g, '').slice(-9);
+  if (
+    ph(p.a.phone) &&
+    (ph(p.a.phone) === ph(p.c.phone) || ph(p.a.phone) === ph(p.b.phone))
+  )
+    return 'same_phone';
+  return null;
+}

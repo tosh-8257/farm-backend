@@ -9,6 +9,11 @@ import {
   evaluateMilestones,
   payoutConfig,
   referralRewardsEnabled,
+  tier2Amount,
+  tier2BlockReason,
+  tier2Enabled,
+  tier2Milestone,
+  tier2Pct,
 } from './referral-rules';
 
 const ABUSE_REASONS = new Set(['self_referral', 'same_phone', 'shared_device']);
@@ -140,7 +145,64 @@ export class ReferralRewardsService {
     if (recorded.length) {
       this.log.log(`Referral milestones recorded: ${recorded.join(',')}`);
     }
-    return { recorded };
+    const t2 = await this.recordTier2(state.referrerUserId, referredUserId);
+    return { recorded: [...recorded, ...t2] };
+  }
+
+  /**
+   * Secondary rewards: for each accrued/paid tier-1 reward that B (the direct
+   * referrer) earned for C, B's own referrer A gets tier2Pct% (default 10%).
+   * One tier-2 per source reward (unique source_reward_id) and per
+   * (C, milestone) key, so re-running never duplicates. Cycles, self and
+   * shared-phone links are skipped. Paid by the same FAM payout job.
+   */
+  async recordTier2(bId: string, cId: string): Promise<string[]> {
+    if (!tier2Enabled(process.env)) return [];
+    const sources = await this.prisma.referral_rewards.findMany({
+      where: {
+        referred_user_id: cId,
+        referrer_user_id: bId,
+        tier: 1,
+        status: { in: ['accrued', 'paying', 'paid'] },
+      },
+      select: { id: true, milestone: true, amount: true, asset: true },
+    });
+    if (!sources.length) return [];
+    const users = await this.prisma.users.findMany({
+      where: { id: { in: [bId, cId] } },
+      select: { id: true, phone: true, referred_by: true },
+    });
+    const b = users.find((u) => u.id === bId);
+    const c = users.find((u) => u.id === cId);
+    if (!b || !c || !b.referred_by) return [];
+    const a = await this.prisma.users.findUnique({
+      where: { id: b.referred_by },
+      select: { id: true, phone: true },
+    });
+    if (tier2BlockReason({ a, b, c })) return [];
+    const pct = tier2Pct(process.env);
+    const cfg = payoutConfig(process.env);
+    const data = sources
+      .map((s) => ({
+        referrer_user_id: a!.id,
+        referred_user_id: cId,
+        milestone: tier2Milestone(s.milestone),
+        amount: tier2Amount(Number(s.amount), pct),
+        asset: s.asset,
+        payout_source: cfg.source,
+        status: 'accrued',
+        tier: 2,
+        source_reward_id: s.id,
+      }))
+      .filter((d) => d.amount > 0);
+    if (!data.length) return [];
+    const res = await this.prisma.referral_rewards.createMany({
+      data,
+      skipDuplicates: true,
+    });
+    if (res.count)
+      this.log.log(`Secondary referral rewards recorded: ${res.count}`);
+    return res.count ? data.map((d) => d.milestone).slice(0, res.count) : [];
   }
 
   /** Fire-and-forget hook for approval flows; never throws. */
@@ -178,16 +240,21 @@ export class ReferralRewardsService {
   async payoutStatus() {
     const cfg = payoutConfig(process.env);
     const grouped = await this.prisma.referral_rewards.groupBy({
-      by: ['status', 'asset'],
+      by: ['status', 'asset', 'tier'],
       _sum: { amount: true },
       _count: { _all: true },
     });
     return {
       enabled: referralRewardsEnabled(process.env),
+      tier2: {
+        enabled: tier2Enabled(process.env),
+        pct: tier2Pct(process.env),
+      },
       payout: cfg,
       totals: grouped.map((g) => ({
         status: g.status,
         asset: g.asset,
+        tier: g.tier,
         count: g._count._all,
         amount: Number(g._sum.amount ?? 0),
       })),
@@ -204,14 +271,23 @@ export class ReferralRewardsService {
         amount: true,
         asset: true,
         status: true,
+        tier: true,
         created_at: true,
         paid_at: true,
       },
     });
+    const rewards = rows.map((r) => ({ ...r, amount: Number(r.amount) }));
+    const sum = (t: number) =>
+      rewards.filter((r) => r.tier === t).reduce((a, r) => a + r.amount, 0);
     return {
       enabled: referralRewardsEnabled(process.env),
       amounts: await this.amounts(),
-      rewards: rows.map((r) => ({ ...r, amount: Number(r.amount) })),
+      tier2: {
+        enabled: tier2Enabled(process.env),
+        pct: tier2Pct(process.env),
+      },
+      totals: { direct: sum(1), secondary: sum(2) },
+      rewards,
     };
   }
 }

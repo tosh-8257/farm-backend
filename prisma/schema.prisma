@@ -3106,6 +3106,10 @@ model referral_rewards {
   payout_last_valid BigInt?
   payout_attempts  Int       @default(0)
   payout_error     String?   @db.VarChar(200)
+  /// 1 = direct referral, 2 = secondary (your referral's referral).
+  tier             Int       @default(1)
+  /// For tier 2: the tier-1 reward it was derived from (one tier-2 per source).
+  source_reward_id String?   @unique(map: "referral_rewards_source_reward_key") @db.Uuid
   paid_at          DateTime? @db.Timestamptz(6)
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
