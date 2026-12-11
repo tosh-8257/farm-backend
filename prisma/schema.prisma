@@ -3150,3 +3150,43 @@ model fam_orders {
   @@index([user_id, created_at], map: "fam_orders_user_created_idx")
   @@index([status, created_at], map: "fam_orders_status_idx")
 }
+
+/// BI chart of accounts per scope ('user:<id>' or 'biz:<id>').
+model bi_accounts {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scope_key  String   @db.VarChar(80)
+  code       String   @db.VarChar(10)
+  name       String   @db.VarChar(80)
+  type       String   @db.VarChar(12)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([scope_key, code], map: "bi_accounts_scope_code_key")
+}
+
+/// BI double-entry journal header. One entry per (scope, idempotency key).
+model bi_journal {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scope_key       String             @db.VarChar(80)
+  entry_date      DateTime           @db.Date
+  kind            String             @db.VarChar(24)
+  memo            String?            @db.VarChar(200)
+  counterparty    String?            @db.VarChar(120)
+  idempotency_key String             @db.VarChar(80)
+  created_by      String             @db.Uuid
+  created_at      DateTime           @default(now()) @db.Timestamptz(6)
+  lines           bi_journal_lines[]
+
+  @@unique([scope_key, idempotency_key], map: "bi_journal_scope_idem_key")
+  @@index([scope_key, entry_date], map: "bi_journal_scope_date_idx")
+}
+
+model bi_journal_lines {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  journal_id   String     @db.Uuid
+  account_code String     @db.VarChar(10)
+  debit        Decimal    @default(0) @db.Decimal(30, 2)
+  credit       Decimal    @default(0) @db.Decimal(30, 2)
+  journal      bi_journal @relation(fields: [journal_id], references: [id], onDelete: Cascade)
+
+  @@index([journal_id], map: "bi_journal_lines_journal_idx")
+}
