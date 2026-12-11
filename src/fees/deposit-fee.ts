@@ -13,6 +13,25 @@ export function depositFeePassthroughEnabled(env: NodeJS.ProcessEnv): boolean {
   return (env.DEPOSIT_FEE_PASSTHROUGH_ENABLED ?? '').toLowerCase() === 'true';
 }
 
+/**
+ * Rails whose credit path actually deducts the fee. Only rails listed in
+ * DEPOSIT_FEE_METHODS (default: crypto, the only wired rail) charge or quote
+ * a fee, so the quote never shows a fee the credit would not take.
+ */
+export const WIRED_DEPOSIT_FEE_METHODS: readonly DepositMethod[] = ['crypto'];
+
+export function depositFeeEnabledFor(
+  method: DepositMethod,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (!depositFeePassthroughEnabled(env)) return false;
+  const raw = env.DEPOSIT_FEE_METHODS?.trim();
+  const listed = raw
+    ? raw.split(',').map((m) => m.trim().toLowerCase())
+    : ['crypto'];
+  return listed.includes(method) && WIRED_DEPOSIT_FEE_METHODS.includes(method);
+}
+
 export interface DepositFeeQuote {
   method: DepositMethod;
   gross: number;
