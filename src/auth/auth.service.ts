@@ -1,3 +1,4 @@
+import { hashRefreshToken, verifyRefreshToken } from './refresh-token-hash';
 import {
   Injectable,
   Optional,
@@ -497,12 +498,11 @@ export class AuthService implements OnModuleInit {
     ) {
       const walletId = user.wallets[0]?.id;
       const tokens = await this.issueTokens(user.id, userRole, walletId);
-      const rounds = Number(this.cfg.get('BCRYPT_ROUNDS')) || 12;
       await this.prisma.user_sessions.create({
         data: {
           trusted_device_id: trustedDeviceId,
           user_id: user.id,
-          refresh_token: await bcrypt.hash(tokens.refresh_token, rounds),
+          refresh_token: hashRefreshToken(tokens.refresh_token),
           jwt_id: tokens.jti,
           ip_address: ip,
           user_agent: userAgent,
@@ -660,12 +660,11 @@ export class AuthService implements OnModuleInit {
         userRole,
         user.wallets[0]?.id,
       );
-      const rounds = Number(this.cfg.get('BCRYPT_ROUNDS')) || 12;
       await this.prisma.user_sessions.create({
         data: {
           trusted_device_id: trustedDeviceId,
           user_id: user.id,
-          refresh_token: await bcrypt.hash(tokens.refresh_token, rounds),
+          refresh_token: hashRefreshToken(tokens.refresh_token),
           jwt_id: tokens.jti,
           ip_address: ip,
           user_agent: userAgent,
@@ -842,12 +841,11 @@ export class AuthService implements OnModuleInit {
       pending.role.toString().toLowerCase(),
       walletId,
     );
-    const rounds = Number(this.cfg.get('BCRYPT_ROUNDS')) || 12;
     await this.prisma.user_sessions.create({
       data: {
         trusted_device_id: pending.trusted_device_id ?? null,
         user_id: user.id,
-        refresh_token: await bcrypt.hash(tokens.refresh_token, rounds),
+        refresh_token: hashRefreshToken(tokens.refresh_token),
         jwt_id: tokens.jti,
         ip_address: ip,
         user_agent: userAgent,
@@ -1556,7 +1554,7 @@ export class AuthService implements OnModuleInit {
 
     let session: any = null;
     for (const candidate of sessions) {
-      if (await bcrypt.compare(rawRefreshToken, candidate.refresh_token)) {
+      if (await verifyRefreshToken(rawRefreshToken, candidate.refresh_token)) {
         session = candidate;
         break;
       }
@@ -1689,13 +1687,12 @@ export class AuthService implements OnModuleInit {
     const tokens = await this.issueTokens(userId, userRole, walletId, {
       persistent,
     });
-    const rounds = Number(this.cfg.get('BCRYPT_ROUNDS')) || 12;
 
     const rotated = await this.prisma.user_sessions.create({
       data: {
         trusted_device_id: session.trusted_device_id ?? null,
         user_id: userId,
-        refresh_token: await bcrypt.hash(tokens.refresh_token, rounds),
+        refresh_token: hashRefreshToken(tokens.refresh_token),
         jwt_id: tokens.jti,
         ip_address: ip,
         user_agent: session.user_agent,
@@ -1704,28 +1701,30 @@ export class AuthService implements OnModuleInit {
         expires_at: tokens.refresh_expires_at,
       },
     });
-    try {
-      await this.prisma.user_sessions.update({
-        where: { id: replaces ?? session.id },
-        data: { replaced_by_id: rotated.id },
-      });
-    } catch {
-      // The link only enables lost-rotation recovery; rotation still succeeds.
-    }
-    await rebindPushSession(
-      this.prisma,
-      userId,
-      replaces ?? session.id,
-      rotated.id,
-    );
-
-    await this.logSecurityEvent(
-      userId,
-      'TOKEN_REFRESHED',
-      'Refresh token rotated successfully',
-      'low',
-      ip,
-    );
+    // Independent bookkeeping runs in parallel (was three sequential round
+    // trips on every biometric unlock).
+    await Promise.all([
+      this.prisma.user_sessions
+        .update({
+          where: { id: replaces ?? session.id },
+          data: { replaced_by_id: rotated.id },
+        })
+        // The link only enables lost-rotation recovery; rotation still succeeds.
+        .catch(() => undefined),
+      rebindPushSession(
+        this.prisma,
+        userId,
+        replaces ?? session.id,
+        rotated.id,
+      ),
+      this.logSecurityEvent(
+        userId,
+        'TOKEN_REFRESHED',
+        'Refresh token rotated successfully',
+        'low',
+        ip,
+      ),
+    ]);
 
     return {
       data: {
@@ -1779,7 +1778,7 @@ export class AuthService implements OnModuleInit {
     }
     let origin: any = null;
     for (const candidate of rotated) {
-      if (await bcrypt.compare(rawRefreshToken, candidate.refresh_token)) {
+      if (await verifyRefreshToken(rawRefreshToken, candidate.refresh_token)) {
         origin = candidate;
         break;
       }
@@ -1937,12 +1936,11 @@ export class AuthService implements OnModuleInit {
     const tokens = await this.issueTokens(user.id, role, user.wallets[0]?.id, {
       persistent: true,
     });
-    const rounds = Number(this.cfg.get('BCRYPT_ROUNDS')) || 12;
     const renewed = await this.prisma.user_sessions.create({
       data: {
         trusted_device_id: device.id,
         user_id: user.id,
-        refresh_token: await bcrypt.hash(tokens.refresh_token, rounds),
+        refresh_token: hashRefreshToken(tokens.refresh_token),
         jwt_id: tokens.jti,
         ip_address: ip,
         user_agent: userAgent,
@@ -2025,7 +2023,7 @@ export class AuthService implements OnModuleInit {
       take: 20,
     });
     for (const candidate of sessions) {
-      if (await bcrypt.compare(rawRefreshToken, candidate.refresh_token)) {
+      if (await verifyRefreshToken(rawRefreshToken, candidate.refresh_token)) {
         await this.prisma.user_sessions.update({
           where: { id: candidate.id },
           data: { is_revoked: true, used_at: new Date() },
