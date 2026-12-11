@@ -33,6 +33,12 @@ export interface FamBridgePublicStatus {
     explorer: string;
   }[];
   limits: { minFam: number; maxFamPerTransfer: number };
+  inApp: {
+    custodialSend: boolean;
+    autoRedeemToAlgorand: boolean;
+    autoRedeemToEvm: boolean;
+    userDailyMaxFam: number;
+  };
   /** Variable NAMES that are missing. Empty when ready. Admin only. */
   problems?: string[];
 }
@@ -79,6 +85,9 @@ export interface FamBridgePlan {
   steps: string[];
 }
 
+import { evmRelayerConfigured } from './evm-ntt';
+import { famBridgeDailyMax } from './fam-bridge.config';
+
 @Injectable()
 export class FamBridgeService {
   private readonly env: Env;
@@ -118,6 +127,12 @@ export class FamBridgeService {
           }))
         : [],
       limits: c.limits,
+      inApp: {
+        custodialSend: c.enabled,
+        autoRedeemToAlgorand: c.enabled,
+        autoRedeemToEvm: c.enabled && evmRelayerConfigured(this.env),
+        userDailyMaxFam: famBridgeDailyMax(this.env),
+      },
     };
     if (admin)
       out.problems = c.flag

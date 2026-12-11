@@ -9,5 +9,6 @@ import { FamTradeService } from './fam-trade.service';
   imports: [PrismaModule, ChainWalletModule],
   controllers: [FamController],
   providers: [FamWalletService, FamTradeService],
+  exports: [FamWalletService],
 })
 export class FamModule {}

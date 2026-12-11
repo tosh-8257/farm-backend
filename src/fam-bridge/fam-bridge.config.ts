@@ -271,3 +271,8 @@ export function wormholeScanUrl(txId: string, network: FamNetwork): string {
   const n = network === 'mainnet' ? 'Mainnet' : 'Testnet';
   return `https://wormholescan.io/#/tx/${encodeURIComponent(txId)}?network=${n}`;
 }
+
+/** Per-user daily cap (FAM) for in-app custodial bridging (FAM_BRIDGE_USER_DAILY_MAX). */
+export function famBridgeDailyMax(env: Env = process.env): number {
+  return num(env, 'FAM_BRIDGE_USER_DAILY_MAX', 10_000);
+}
