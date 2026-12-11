@@ -3103,12 +3103,16 @@ model referral_rewards {
   status           String    @default("accrued") @db.VarChar(20)
   blocked_reason   String?   @db.VarChar(64)
   payout_reference String?   @db.VarChar(128)
+  payout_last_valid BigInt?
+  payout_attempts  Int       @default(0)
+  payout_error     String?   @db.VarChar(200)
   paid_at          DateTime? @db.Timestamptz(6)
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
   @@unique([referred_user_id, milestone], map: "referral_rewards_referred_milestone_key")
   @@index([referrer_user_id, created_at], map: "referral_rewards_referrer_idx")
+  @@index([status, created_at], map: "referral_rewards_status_idx")
 }
 
 /// Admin-editable referral reward amounts (single row, id = 1).
