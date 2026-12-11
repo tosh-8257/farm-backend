@@ -8,6 +8,7 @@ import { DatabaseModule } from './database/database.module';
 import { FeesModule } from './fees/fees.module';
 import { FamModule } from './fam/fam.module';
 import { ReferralRewardsModule } from './referral-rewards/referral-rewards.module';
+import { FamBridgeModule } from './fam-bridge/fam-bridge.module';
 import { PrismaModule } from './database/prisma.module';
 import { RedisModule } from './common/redis/redis.module';
 import { CacheModule } from './common/cache/cache.module';
@@ -119,6 +120,7 @@ import { IdempotencyMiddleware } from './common/middleware/idempotency.middlewar
     FeesModule,
     ReferralRewardsModule,
     FamModule,
+    FamBridgeModule,
     PrismaModule,
     RedisModule,
     CacheModule,

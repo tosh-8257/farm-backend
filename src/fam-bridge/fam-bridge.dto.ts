@@ -1,0 +1,56 @@
+import { Transform, Type } from 'class-transformer';
+import { IsIn, IsNumber, IsString, Matches, Min } from 'class-validator';
+import { FAM_PEER_KEYS, FamPeerKey } from './fam-bridge.config';
+
+export type FamChainKey = 'ALGORAND' | FamPeerKey;
+export const FAM_CHAIN_KEYS: FamChainKey[] = ['ALGORAND', ...FAM_PEER_KEYS];
+
+const upper = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim().toUpperCase() : value;
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
+
+export class FamBridgePrepareDto {
+  /** ALGORAND or any live EVM chain (see GET /fam-bridge/status). */
+  @Transform(upper)
+  @IsIn(FAM_CHAIN_KEYS, { message: 'from must be a supported chain' })
+  from!: FamChainKey;
+
+  @Transform(upper)
+  @IsIn(FAM_CHAIN_KEYS, { message: 'to must be a supported chain' })
+  to!: FamChainKey;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 6 })
+  @Min(0.000001)
+  amount!: number;
+
+  /** Sender wallet on the source chain (Pera Algorand address or 0x address). */
+  @Transform(trim)
+  @IsString()
+  @Matches(/^([A-Z2-7]{58}|0x[0-9a-fA-F]{40})$/, {
+    message: 'sender must be an Algorand or 0x address',
+  })
+  sender!: string;
+
+  /** Receiver wallet on the destination chain. */
+  @Transform(trim)
+  @IsString()
+  @Matches(/^([A-Z2-7]{58}|0x[0-9a-fA-F]{40})$/, {
+    message: 'recipient must be an Algorand or 0x address',
+  })
+  recipient!: string;
+}
+
+export class FamBridgeTrackDto {
+  @Transform(upper)
+  @IsIn(FAM_CHAIN_KEYS, { message: 'chain must be a supported chain' })
+  chain!: FamChainKey;
+
+  @Transform(trim)
+  @IsString()
+  @Matches(/^([A-Z2-7]{52}|0x[0-9a-fA-F]{64})$/, {
+    message: 'txId must be an Algorand or EVM transaction id',
+  })
+  txId!: string;
+}
