@@ -41,14 +41,23 @@ describe('delivery proof', () => {
         }),
       },
       delivery_partner_profiles: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'p', user_id: 'partner' }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'p', user_id: 'partner' }),
       },
       proof_of_delivery: { create: jest.fn() },
       cargo_shipments: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'ship', user_id: 'buyer' }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'ship', user_id: 'buyer' }),
       },
     };
-    const svc = new DispatchService(prisma, undefined, undefined, notifications as any);
+    const svc = new DispatchService(
+      prisma,
+      undefined,
+      undefined,
+      notifications as any,
+    );
     const out = await svc.recordProof('partner', 'job', { method: 'otp' });
     expect(out.data).not.toHaveProperty('otp');
     expect(notifications.createInApp).toHaveBeenCalledWith(
@@ -60,7 +69,9 @@ describe('delivery proof', () => {
   it('rejects a partner verifying the code and locks after five misses', async () => {
     const prisma: any = {
       delivery_jobs: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'job', shipment_id: 'ship' }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'job', shipment_id: 'ship' }),
       },
       cargo_shipments: {
         findUnique: jest.fn().mockResolvedValue({ user_id: 'buyer' }),
@@ -76,9 +87,9 @@ describe('delivery proof', () => {
       },
     };
     const svc = new DispatchService(prisma);
-    await expect(svc.verifyProof('partner', 'job', '123456')).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
+    await expect(
+      svc.verifyProof('partner', 'job', '123456'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(svc.verifyProof('buyer', 'job', '000000')).rejects.toThrow(
       'Too many attempts',
     );

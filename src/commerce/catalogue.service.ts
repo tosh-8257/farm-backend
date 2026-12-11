@@ -42,7 +42,12 @@ export class CatalogueService {
 
   async listOwn(
     userId: string,
-    query: { page?: string; limit?: string; sort?: string; status?: string } = {},
+    query: {
+      page?: string;
+      limit?: string;
+      sort?: string;
+      status?: string;
+    } = {},
   ) {
     const supplier = await this.commerce.ownSupplier(userId);
     const list = listQuery(query);
@@ -56,7 +61,10 @@ export class CatalogueService {
       skip: list.skip,
       take: list.limit,
     });
-    return { data: products, meta: { page: list.page, limit: list.limit, sort: list.order } };
+    return {
+      data: products,
+      meta: { page: list.page, limit: list.limit, sort: list.order },
+    };
   }
 
   async addVariant(

@@ -40,7 +40,11 @@ export class EscrowPayService {
 
   async charge(
     userId: string,
-    input: SpendAuth & { amount: number; description: string; idempotencyKey: string },
+    input: SpendAuth & {
+      amount: number;
+      description: string;
+      idempotencyKey: string;
+    },
   ) {
     if (!(input.amount > 0))
       throw new BadRequestException('Amount must be greater than zero');
@@ -67,7 +71,9 @@ export class EscrowPayService {
              AND COALESCE(balance, 0) - COALESCE(locked_balance, 0) >= ${input.amount}::numeric
              AND COALESCE(is_frozen, false) = false`;
         if (Number(debited) !== 1)
-          throw new BadRequestException('Insufficient balance. The payment was not sent.');
+          throw new BadRequestException(
+            'Insufficient balance. The payment was not sent.',
+          );
         const before = Number(payer.balance ?? 0);
         await tx.wallets.update({
           where: { id: escrowId },

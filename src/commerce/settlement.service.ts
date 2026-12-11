@@ -1,7 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-} from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { money } from './order-rules';
@@ -19,9 +16,14 @@ export class SettlementService {
       where: { order_id: orderId },
     });
     if (existing) return { replayed: true, settlement: existing };
-    const order = await this.prisma.sales_orders.findUnique({ where: { id: orderId } });
+    const order = await this.prisma.sales_orders.findUnique({
+      where: { id: orderId },
+    });
     if (!order) throw new BadRequestException('Order not found');
-    if (!order.payment_transaction_id || !['paid', 'forwarded', 'accepted', 'fulfilled'].includes(order.status))
+    if (
+      !order.payment_transaction_id ||
+      !['paid', 'forwarded', 'accepted', 'fulfilled'].includes(order.status)
+    )
       throw new BadRequestException('Only a paid order can be settled');
     const retail = Number(order.retail_total);
     const supplier = Number(order.supplier_total);
@@ -49,7 +51,10 @@ export class SettlementService {
       });
       return { replayed: false, settlement };
     } catch (e) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
         const row = await this.prisma.commerce_settlements.findUnique({
           where: { order_id: orderId },
         });

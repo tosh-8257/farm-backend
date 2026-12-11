@@ -1,4 +1,8 @@
 import {
+  listingApprovalRequired,
+  listingStatusOnImport,
+} from './commerce-extras-rules';
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -120,9 +124,9 @@ export class CommerceService {
         merchant_id: merchant.id,
         variant_id: variantId,
         retail_price: retailPrice,
-        status: 'active',
+        status: listingStatusOnImport(),
       },
-      update: { retail_price: retailPrice, status: 'active' },
+      update: { retail_price: retailPrice, status: listingStatusOnImport() },
     });
     return {
       listing,
@@ -179,6 +183,21 @@ export class CommerceService {
           throw new BadRequestException(
             'A line is not from an approved supplier',
           );
+        if (listingApprovalRequired()) {
+          const listing = await tx.store_listings.findUnique({
+            where: {
+              merchant_id_variant_id: {
+                merchant_id: merchant.id,
+                variant_id: line.variantId,
+              },
+            },
+            select: { status: true },
+          });
+          if (listing?.status !== 'active')
+            throw new BadRequestException(
+              'A line is not an approved listing yet',
+            );
+        }
         const available = variant.stock - variant.reserved;
         if (available < line.qty)
           throw new ConflictException('Not enough stock');
@@ -232,13 +251,21 @@ export class CommerceService {
   }
 
   /** Binds a server-created escrow charge to this merchant's order. */
-  async bindEscrowPayment(merchantUserId: string, orderId: string, transactionId: string) {
+  async bindEscrowPayment(
+    merchantUserId: string,
+    orderId: string,
+    transactionId: string,
+  ) {
     const merchant = await this.approvedMerchant(merchantUserId);
     const order = await this.requireOrder(orderId, merchant.id);
     const tx = await this.prisma.transactions.findUnique({
       where: { id: transactionId },
     });
-    if (!tx || tx.status !== 'completed' || !tx.transaction_reference.startsWith('escrow-'))
+    if (
+      !tx ||
+      tx.status !== 'completed' ||
+      !tx.transaction_reference.startsWith('escrow-')
+    )
       throw new BadRequestException('Payment was not charged into escrow');
     if (
       order.status === 'paid' &&
@@ -316,7 +343,9 @@ export class CommerceService {
       where: { id: row.order_id },
     });
     const merchant = order
-      ? await this.prisma.merchants.findUnique({ where: { id: order.merchant_id } })
+      ? await this.prisma.merchants.findUnique({
+          where: { id: order.merchant_id },
+        })
       : null;
     await this.notify?.once(
       merchant?.user_id,

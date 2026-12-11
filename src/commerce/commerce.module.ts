@@ -1,3 +1,8 @@
+import {
+  AdminCommerceOpsController,
+  DropshipPreviewController,
+} from './commerce-extras.controller';
+import { CommerceExtrasService } from './commerce-extras.service';
 import { Module } from '@nestjs/common';
 import { AdminCommerceMonitorController } from './admin-commerce-monitor.controller';
 import { AuditModule } from '../common/audit/audit.module';
@@ -56,6 +61,8 @@ import {
     CurrencyModule,
   ],
   controllers: [
+    DropshipPreviewController,
+    AdminCommerceOpsController,
     AdminCommerceMonitorController,
     SupplierController,
     MerchantDropshipController,
@@ -75,6 +82,7 @@ import {
     SupplierOpsController,
   ],
   providers: [
+    CommerceExtrasService,
     CommerceService,
     ExternalStoresService,
     ShopifyClient,

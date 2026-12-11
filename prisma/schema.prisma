@@ -2579,9 +2579,13 @@ model store_listings {
   retail_price Decimal  @db.Decimal(30, 8)
   status       String   @default("draft") @db.VarChar(20)
   created_at   DateTime @default(now()) @db.Timestamptz(6)
+  reviewed_by  String?   @db.Uuid
+  reviewed_at  DateTime? @db.Timestamptz(6)
+  review_note  String?   @db.VarChar(280)
   variant      product_variants @relation(fields: [variant_id], references: [id])
 
   @@unique([merchant_id, variant_id])
+  @@index([status], map: "store_listings_status_idx")
 }
 
 model sales_orders {
