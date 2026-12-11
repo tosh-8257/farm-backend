@@ -51,7 +51,8 @@ export interface FeeRule {
   flat: number;
   min: number;
   max: number; // 0 = no cap
-  source: 'db' | 'env' | 'default';
+  source: 'db' | 'env' | 'default' | 'version';
+  version_id?: string | null;
   label?: string | null;
   payer?: string | null;
   destination_wallet_id?: string | null;

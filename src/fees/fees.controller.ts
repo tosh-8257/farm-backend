@@ -20,7 +20,17 @@ export class FeesController {
   }
 
   @Get('quote')
-  quote(@Query('type') type: string, @Query('amount') amount: string) {
-    return this.fees.quote(type, Number(amount));
+  quote(
+    @Query('type') type: string,
+    @Query('amount') amount: string,
+    @Query('provider') provider?: string,
+    @Query('country') country?: string,
+    @Query('currency') currency?: string,
+  ) {
+    return this.fees.quote(type, Number(amount), {
+      provider,
+      country,
+      currency,
+    });
   }
 }

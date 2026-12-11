@@ -507,6 +507,8 @@ model transactions {
   ip_address                                       String?                   @db.VarChar(100)
   device_info                                      String?
   blockchain_tx_hash                               String?
+  /// Fee schedule version in force when the row was created (set by a DB trigger).
+  fee_version_id                                   String?                   @db.Uuid
   chain_enqueued_at                                DateTime?                 @db.Timestamptz(6)
   processed_at                                     DateTime?                 @db.Timestamp(6)
   created_at                                       DateTime?                 @default(now()) @db.Timestamp(6)
@@ -530,6 +532,7 @@ model transactions {
   @@index([status], map: "idx_transactions_status")
   @@index([transaction_type], map: "idx_transactions_type")
   @@index([payment_channel], map: "idx_transactions_payment_channel")
+  @@index([fee_version_id], map: "idx_transactions_fee_version")
 }
 
 model payment_receipts {
@@ -3189,4 +3192,35 @@ model bi_journal_lines {
   journal      bi_journal @relation(fields: [journal_id], references: [id], onDelete: Cascade)
 
   @@index([journal_id], map: "bi_journal_lines_journal_idx")
+}
+
+/// Fee engine v2: versioned schedules (standard or promo) with effective dates.
+model fee_config_versions {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  label          String    @db.VarChar(120)
+  kind           String    @default("standard") @db.VarChar(12)
+  status         String    @default("draft") @db.VarChar(12)
+  effective_from DateTime  @db.Timestamptz(6)
+  effective_to   DateTime? @db.Timestamptz(6)
+  rules          Json      @default("[]")
+  note           String?   @db.VarChar(500)
+  created_by     String    @db.Uuid
+  approved_by    String?   @db.Uuid
+  approved_at    DateTime? @db.Timestamptz(6)
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([status, effective_from], map: "fee_config_versions_status_from_idx")
+}
+
+model fee_config_audit {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  version_id String   @db.Uuid
+  action     String   @db.VarChar(20)
+  actor_id   String   @db.Uuid
+  before     Json?
+  after      Json?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([version_id, created_at], map: "fee_config_audit_version_idx")
 }
