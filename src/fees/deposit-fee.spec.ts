@@ -1,4 +1,4 @@
-import { depositFeeEnabledFor } from './deposit-fee';
+import { depositFeeEnabledFor, depositFeeMetadata } from './deposit-fee';
 import { computeFee } from './fee-defaults';
 import { depositFeePassthroughEnabled, quoteDeposit } from './deposit-fee';
 
@@ -42,16 +42,22 @@ describe('deposit fee pass-through', () => {
 });
 
 describe('depositFeeEnabledFor', () => {
-  it('only charges wired rails', () => {
+  it('charges every wired rail when on, respects DEPOSIT_FEE_METHODS', () => {
     const on = { DEPOSIT_FEE_PASSTHROUGH_ENABLED: 'true' };
     expect(depositFeeEnabledFor('crypto', on)).toBe(true);
-    expect(depositFeeEnabledFor('card', on)).toBe(false);
+    expect(depositFeeEnabledFor('card', on)).toBe(true);
+    expect(depositFeeEnabledFor('mobile_money', on)).toBe(true);
     expect(
-      depositFeeEnabledFor('mobile_money', {
-        ...on,
-        DEPOSIT_FEE_METHODS: 'mobile_money,crypto',
-      }),
+      depositFeeEnabledFor('card', { ...on, DEPOSIT_FEE_METHODS: 'crypto' }),
     ).toBe(false);
     expect(depositFeeEnabledFor('crypto', {})).toBe(false);
+  });
+  it('metadata carries the net credit only when a fee applies', () => {
+    expect(depositFeeMetadata({ fee: 0, net: 100 }, 100)).toEqual({});
+    expect(depositFeeMetadata({ fee: 2.9, net: 97.1 }, 100)).toMatchObject({
+      credit_amount: 97.1,
+      deposit_fee: 2.9,
+      deposit_fee_collect: true,
+    });
   });
 });

@@ -11,6 +11,15 @@ export function resolveDepositCreditAmount(
   const metadata = transaction?.metadata ?? {};
   const depositMetadata = deposit?.metadata ?? {};
 
+  // Fee-bearing deposits store the net credit explicitly.
+  if (
+    metadata?.credit_amount !== undefined &&
+    metadata?.credit_amount !== null
+  ) {
+    const credit = normalizeAmount(metadata.credit_amount);
+    if (credit > 0) return credit;
+  }
+
   if (deposit?.amount !== undefined && deposit?.amount !== null) {
     const depositAmount = normalizeAmount(deposit.amount);
     if (depositAmount > 0) return depositAmount;
