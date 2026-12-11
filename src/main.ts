@@ -13,6 +13,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { BusinessApiModule } from './business-api/business-api.module';
 import { MERCHANT_CHECKOUT_URL } from './qr/merchant-checkout.constants';
 import { isCorsOriginAllowed } from './common/cors-origin';
+import { slowRequestLogger } from './common/middleware/slow-request';
 
 async function bootstrap() {
   // SECURITY FIRST: Validate all security-critical environment variables
@@ -66,6 +67,7 @@ async function bootstrap() {
       verify: rawBodySaver,
     }),
   );
+  app.use(slowRequestLogger());
   app.use(express.json({ limit: DEFAULT_BODY_LIMIT, verify: rawBodySaver }));
   app.useGlobalFilters(new PrismaClientExceptionFilter());
   app.use(

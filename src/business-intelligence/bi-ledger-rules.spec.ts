@@ -127,3 +127,60 @@ describe('BI books rules', () => {
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
   });
 });
+
+import { farmIncomeLines, openItems, taxSummary } from './bi-ledger-rules';
+
+describe('BI books extras', () => {
+  it('farm income, refunds, transfer', () => {
+    expect(farmIncomeLines(1000, 10)).toEqual([
+      { account_code: '1020', debit: 990, credit: 0 },
+      { account_code: '6100', debit: 10, credit: 0 },
+      { account_code: '4000', debit: 0, credit: 1000 },
+    ]);
+    expect(
+      buildLines({ kind: 'customer_refund', amount: 5, method: 'cash' })[0]
+        .account_code,
+    ).toBe('4000');
+    expect(
+      buildLines({
+        kind: 'transfer',
+        amount: 5,
+        method: 'cash',
+        to_method: 'bank',
+      })[0].account_code,
+    ).toBe('1010');
+    expect(() =>
+      buildLines({
+        kind: 'transfer',
+        amount: 5,
+        method: 'cash',
+        to_method: 'cash',
+      }),
+    ).toThrow();
+  });
+  it('open AR and tax summary', () => {
+    const ar = openItems(
+      [
+        {
+          counterparty: 'Wanjiku',
+          lines: buildLines({ kind: 'invoice', amount: 300 }),
+        },
+        {
+          counterparty: 'Wanjiku',
+          lines: buildLines({ kind: 'invoice_payment', amount: 100 }),
+        },
+      ],
+      '1100',
+    );
+    expect(ar).toEqual({
+      total: 200,
+      rows: [{ counterparty: 'Wanjiku', open: 200 }],
+    });
+    const lines = farmIncomeLines(1160, 0).map((l) => ({
+      ...l,
+      date: new Date(),
+      kind: 'farm_income',
+    }));
+    expect(taxSummary(lines, 16).output_vat).toBe(160);
+  });
+});
