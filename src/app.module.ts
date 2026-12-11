@@ -60,6 +60,7 @@ import { TravelModule } from './travel/travel.module';
 import { PlatformModule } from './platform/platform.module';
 import { CommerceModule } from './commerce/commerce.module';
 import { BusinessIntelligenceModule } from './business-intelligence/business-intelligence.module';
+import { CommunityModule } from './community/community.module';
 import { CargoModule } from './cargo/cargo.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { PayoutModule } from './payouts/payout.module';
@@ -151,6 +152,7 @@ import { IdempotencyMiddleware } from './common/middleware/idempotency.middlewar
     PlatformModule,
     CommerceModule,
     BusinessIntelligenceModule,
+    CommunityModule,
     MapsModule,
     CargoModule,
     DispatchModule,
