@@ -8,6 +8,8 @@ import {
 import { Prisma } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Interval } from '@nestjs/schedule';
+import { FeesService } from '../fees/fees.service';
+import { DEPOSIT_FEE_KEY, depositFeeEnabledFor } from '../fees/deposit-fee';
 import { PrismaService } from '../database/prisma.service';
 import { generateTxReference } from '../common/utils/reference.util';
 import { AlgorandWalletClient } from './algorand-wallet.client';
@@ -67,7 +69,34 @@ export class ChainWalletService {
     private readonly chain: AlgorandWalletClient,
     private readonly rates: RateService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly fees?: FeesService,
   ) {}
+
+  /** Crypto deposit fee in FARM (0 unless the crypto rail is switched on). */
+  private async cryptoDepositFee(farm: number, d: any): Promise<number> {
+    if (d.asset_symbol === 'FARM' || d.business_wallet_id) return 0;
+    if (!this.fees || !depositFeeEnabledFor('crypto', process.env)) return 0;
+    const fee = await this.fees.fee(
+      DEPOSIT_FEE_KEY.crypto,
+      farm,
+      FARM_DECIMALS,
+    );
+    return Number.isFinite(fee) && fee > 0 && fee < farm ? fee : 0;
+  }
+
+  /** DEPOSIT_FEE_WALLET_ID, else the super admin wallet (as other fees). */
+  private async depositFeeWallet(tx: any) {
+    const configured = process.env.DEPOSIT_FEE_WALLET_ID?.trim();
+    if (configured) {
+      const w = await tx.wallets.findUnique({ where: { id: configured } });
+      if (w) return w;
+    }
+    const admin = await tx.users.findFirst({
+      where: { role: 'super_admin', is_deleted: false },
+      include: { wallets: { where: { is_active: true }, take: 1 } },
+    });
+    return admin?.wallets?.[0] ?? null;
+  }
 
   /**
    * Ready business Algorand accounts (BUSINESS_WALLET_ENABLED only). The
@@ -700,6 +729,10 @@ export class ChainWalletService {
     const farm =
       Math.floor(usdc * rate.rate * 10 ** FARM_DECIMALS) / 10 ** FARM_DECIMALS;
     if (!(farm > 0)) return false;
+    const depositFee = await this.cryptoDepositFee(farm, d);
+    const net =
+      Math.round((farm - depositFee) * 10 ** FARM_DECIMALS) /
+      10 ** FARM_DECIMALS;
     const ok = await this.prisma.$transaction(async (tx) => {
       const claim = await tx.chain_deposits.updateMany({
         where: { id: d.id, status: { in: ['detected', 'pending_rate'] } },
@@ -726,9 +759,12 @@ export class ChainWalletService {
             ? 'Business wallet not found'
             : 'User wallet not found',
         );
+      const feeWallet = depositFee > 0 ? await this.depositFeeWallet(tx) : null;
+      const fee = feeWallet ? depositFee : 0;
+      const credited = fee > 0 ? net : farm;
       await tx.wallets.update({
         where: { id: w.id },
-        data: { balance: { increment: farm } },
+        data: { balance: { increment: credited } },
       });
       const t = await tx.transactions.create({
         data: {
@@ -739,8 +775,8 @@ export class ChainWalletService {
           // on-chain sync must not move FARM again for this ledger entry.
           status: 'completed',
           amount: farm,
-          fee: 0,
-          net_amount: farm,
+          fee,
+          net_amount: credited,
           description: isFarm
             ? `Received ${usdc} FARM on Algorand`
             : `Received ${usdc} ${d.asset_symbol} on Algorand @ ${rate.rate} KSh`,
@@ -761,10 +797,26 @@ export class ChainWalletService {
           transaction_id: t.id,
           wallet_id: w.id,
           entry_type: 'credit',
-          amount: farm,
+          amount: credited,
           description: `${d.asset_symbol} received on Algorand`,
         },
       });
+      if (fee > 0 && feeWallet) {
+        await tx.wallets.update({
+          where: { id: feeWallet.id },
+          data: { balance: { increment: fee } },
+        });
+        await tx.ledger_entries.create({
+          data: {
+            transaction_id: t.id,
+            wallet_id: feeWallet.id,
+            entry_type: 'credit',
+            amount: fee,
+            description: `Crypto deposit fee (${d.asset_symbol})`,
+            category: 'deposit_fee',
+          },
+        });
+      }
       await tx.blockchain_transactions.create({
         data: {
           transaction_id: t.id,
@@ -1676,8 +1728,12 @@ export class ChainWalletService {
     const lookback = reconcileLookbackRounds();
     const minRound = head > lookback ? head - lookback : 0n;
     const addresses = await this.receiveAddresses(c.network);
-    const usdc = process.env.USDC_ASA_ID ? BigInt(process.env.USDC_ASA_ID) : null;
-    const farm = process.env.FARM_ASA_ID ? BigInt(process.env.FARM_ASA_ID) : null;
+    const usdc = process.env.USDC_ASA_ID
+      ? BigInt(process.env.USDC_ASA_ID)
+      : null;
+    const farm = process.env.FARM_ASA_ID
+      ? BigInt(process.env.FARM_ASA_ID)
+      : null;
     const reserve = process.env.FARM_RESERVE_ADDRESS;
     const managed = new Set(addresses.map((a) => a.address));
     let funder = '';
@@ -1809,7 +1865,14 @@ export class ChainWalletService {
 
   private async noteUncredited(
     network: string,
-    tx: { txId: string; assetId: bigint; sender: string; receiver: string; amount: bigint; round: bigint },
+    tx: {
+      txId: string;
+      assetId: bigint;
+      sender: string;
+      receiver: string;
+      amount: bigint;
+      round: bigint;
+    },
     symbol: string,
     decimals: number,
     addr: { address: string },

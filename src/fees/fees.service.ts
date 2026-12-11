@@ -1,6 +1,6 @@
 import {
   DEPOSIT_FEE_KEY,
-  depositFeePassthroughEnabled,
+  depositFeeEnabledFor,
   isDepositMethod,
   quoteDeposit,
 } from './deposit-fee';
@@ -95,7 +95,7 @@ export class FeesService {
     return quoteDeposit(
       method,
       gross,
-      depositFeePassthroughEnabled(process.env),
+      depositFeeEnabledFor(method, process.env),
       (a) => computeFee(rule, a, dp),
       rule.percent,
     );

@@ -1,3 +1,4 @@
+import { depositFeeEnabledFor } from './deposit-fee';
 import { computeFee } from './fee-defaults';
 import { depositFeePassthroughEnabled, quoteDeposit } from './deposit-fee';
 
@@ -37,5 +38,20 @@ describe('deposit fee pass-through', () => {
   });
   it('never charges more than the deposit', () => {
     expect(quoteDeposit('card', -5, true, pct(2.9), 2.9).net).toBe(0);
+  });
+});
+
+describe('depositFeeEnabledFor', () => {
+  it('only charges wired rails', () => {
+    const on = { DEPOSIT_FEE_PASSTHROUGH_ENABLED: 'true' };
+    expect(depositFeeEnabledFor('crypto', on)).toBe(true);
+    expect(depositFeeEnabledFor('card', on)).toBe(false);
+    expect(
+      depositFeeEnabledFor('mobile_money', {
+        ...on,
+        DEPOSIT_FEE_METHODS: 'mobile_money,crypto',
+      }),
+    ).toBe(false);
+    expect(depositFeeEnabledFor('crypto', {})).toBe(false);
   });
 });
