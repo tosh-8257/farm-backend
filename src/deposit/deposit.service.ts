@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { cleanTransactionDescription } from '../common/utils/transaction-description';
 // src/deposit/deposit.service.ts
 import {
@@ -8,6 +9,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { FeesService } from '../fees/fees.service';
+import { DEPOSIT_FEE_KEY, depositFeeEnabledFor } from '../fees/deposit-fee';
 import { computeFee, ruleFor } from '../fees/fee-defaults';
 import { PrismaService } from '../database/prisma.service';
 import { PaystackService } from '../paystack/paystack.service';
@@ -206,16 +208,27 @@ export class DepositService {
     }
     const listed = resolved.currency;
 
-    const [estimatedAmount, minimum] = await Promise.all([
+    const [estimatedAmount, minimum, grossFarm] = await Promise.all([
       this.nowpayments.estimateAmount(normalizedAmount, 'usd', listed),
       this.nowpayments.getMinimumPaymentAmount(listed),
+      this.safeUsdToFarm(normalizedAmount),
     ]);
+    const fee =
+      Number.isFinite(grossFarm) && grossFarm > 0
+        ? await this.nowpaymentsDepositFee(grossFarm)
+        : 0;
 
     return {
       data: {
         currency: listed,
         priceAmount: normalizedAmount,
         estimatedAmount,
+        // Same numbers createNowpaymentsCryptoDeposit will record and credit.
+        farmGross: Number.isFinite(grossFarm) ? grossFarm : null,
+        depositFee: fee,
+        farmCredited: Number.isFinite(grossFarm)
+          ? Math.round((grossFarm - fee) * 100) / 100
+          : null,
         minimumAmount: minimum.minimumAmount,
         minimumUsd: minimum.minimumUsd,
         minimumDepositUsd: Math.max(
@@ -280,13 +293,19 @@ export class DepositService {
 
     const reference = uuidv4();
     const rate = await this.currencyConversion.getCurrentRate();
+    // Crypto deposit fee (deposit_crypto, 1.5%) applies to NOWPayments only.
+    // Every credit path credits deposit/transaction amount, so both carry the
+    // NET amount; the fee goes to the fee wallet via collectNowpaymentsFees.
+    const grossFarm = amountFarm;
+    const depositFee = await this.nowpaymentsDepositFee(grossFarm);
+    const netFarm = Math.round((grossFarm - depositFee) * 100) / 100;
     const deposit = await this.prisma.$transaction(async (tx) => {
       const createdDeposit = await tx.deposit.create({
         data: {
           userId,
-          amount: amountFarm,
-          fee: 0,
-          total: amountFarm,
+          amount: netFarm,
+          fee: depositFee,
+          total: grossFarm,
           currency: 'FARM',
           paymentMethod: 'CRYPTO',
           provider: 'nowpayments',
@@ -300,9 +319,9 @@ export class DepositService {
           receiver_wallet_id: wallet.id,
           transaction_type: 'deposit',
           status: 'pending',
-          amount: amountFarm,
-          fee: 0,
-          net_amount: amountFarm,
+          amount: netFarm,
+          fee: depositFee,
+          net_amount: netFarm,
           currency: 'FARM',
           description: `Crypto deposit via NOWPayments (${priceAmount.toFixed(2)} USD)`,
           metadata: {
@@ -310,7 +329,9 @@ export class DepositService {
             payment_method: 'CRYPTO',
             user_id: userId,
             order_id: reference,
-            amount_farm: amountFarm,
+            amount_farm: netFarm,
+            amount_farm_gross: grossFarm,
+            deposit_fee: depositFee,
             amount_usd: priceAmount,
             currency_fiat: 'USD',
             pay_currency: listedPay,
@@ -391,7 +412,9 @@ export class DepositService {
           ...payment,
           reference,
           order_id: reference,
-          amount_farm: amountFarm,
+          amount_farm: netFarm,
+          amount_farm_gross: grossFarm,
+          deposit_fee: depositFee,
           status: 'waiting',
         },
         message: 'Crypto deposit initiated via NOWPayments',
@@ -1726,6 +1749,91 @@ export class DepositService {
    * (no providerRef), or NOWPayments itself reports it expired/failed/refunded.
    * Never credits or debits anything; status change only.
    */
+  private async safeUsdToFarm(usd: number): Promise<number> {
+    try {
+      return Number(await this.currencyConversion.usdToFarm(usd));
+    } catch {
+      return NaN;
+    }
+  }
+
+  /** deposit_crypto fee for a NOWPayments deposit (0 while the flag is off). */
+  private async nowpaymentsDepositFee(grossFarm: number): Promise<number> {
+    if (!this.fees || !depositFeeEnabledFor('crypto', process.env)) return 0;
+    const fee = await this.fees.fee(DEPOSIT_FEE_KEY.crypto, grossFarm, 2);
+    return Number.isFinite(fee) && fee > 0 && fee < grossFarm ? fee : 0;
+  }
+
+  /**
+   * Moves the recorded fee of completed NOWPayments deposits to the fee
+   * wallet (DEPOSIT_FEE_WALLET_ID, else the super admin wallet). Runs on a
+   * schedule so it covers every credit path. Idempotent: a per-transaction
+   * advisory lock plus a check for an existing deposit_fee ledger entry.
+   */
+  @Cron(CronExpression.EVERY_MINUTE)
+  async collectNowpaymentsFees(): Promise<number> {
+    const since = new Date(Date.now() - 14 * 86400_000);
+    const txs = await this.prisma.transactions.findMany({
+      where: {
+        transaction_type: 'deposit',
+        status: 'completed',
+        created_at: { gte: since },
+        fee: { gt: 0 },
+        metadata: { path: ['provider'], equals: 'nowpayments' },
+      },
+      select: { id: true, fee: true, transaction_reference: true },
+      take: 100,
+    });
+    let n = 0;
+    for (const t of txs) {
+      const fee = Number(t.fee ?? 0);
+      if (!(fee > 0)) continue;
+      const done = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'depfee:' + t.id}))`;
+        const exists = await tx.ledger_entries.findFirst({
+          where: { transaction_id: t.id, category: 'deposit_fee' },
+          select: { id: true },
+        });
+        if (exists) return false;
+        const w = await this.depositFeeWallet(tx);
+        if (!w) return false;
+        await tx.wallets.update({
+          where: { id: w.id },
+          data: { balance: { increment: fee } },
+        });
+        await tx.ledger_entries.create({
+          data: {
+            transaction_id: t.id,
+            wallet_id: w.id,
+            entry_type: 'credit',
+            amount: fee,
+            balance_before: Number(w.balance ?? 0),
+            balance_after: Number(w.balance ?? 0) + fee,
+            description: `NOWPayments crypto deposit fee — ref: ${t.transaction_reference}`,
+            category: 'deposit_fee',
+          },
+        });
+        return true;
+      });
+      if (done) n++;
+    }
+    if (n) this.logger.log(`Deposit fees collected: ${n}`);
+    return n;
+  }
+
+  private async depositFeeWallet(tx: Prisma.TransactionClient) {
+    const configured = process.env.DEPOSIT_FEE_WALLET_ID?.trim();
+    if (configured) {
+      const w = await tx.wallets.findUnique({ where: { id: configured } });
+      if (w) return w;
+    }
+    const admin = await tx.users.findFirst({
+      where: { role: 'super_admin', is_deleted: false },
+      include: { wallets: { where: { is_active: true }, take: 1 } },
+    });
+    return admin?.wallets?.[0] ?? null;
+  }
+
   @Cron(CronExpression.EVERY_HOUR)
   async expireStaleNowpaymentsDeposits() {
     if (process.env.NOWPAYMENTS_EXPIRE_STALE_ENABLED !== 'true') return;
