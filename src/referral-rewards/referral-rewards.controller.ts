@@ -6,6 +6,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { UserRole } from '../common/enums';
 import { ReferralRewardsService } from './referral-rewards.service';
+import { ReferralFamPayoutService } from './referral-fam-payout.service';
 
 interface AuthUser {
   id: string;
@@ -30,7 +31,16 @@ export class ReferralRewardsController {
 @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller({ path: 'admin/referral-rewards', version: '1' })
 export class AdminReferralRewardsController {
-  constructor(private readonly svc: ReferralRewardsService) {}
+  constructor(
+    private readonly svc: ReferralRewardsService,
+    private readonly payout: ReferralFamPayoutService,
+  ) {}
+
+  /** Runs one FAM payout pass now (same caps and flags as the schedule). */
+  @Post('pay')
+  pay() {
+    return this.payout.run();
+  }
 
   @Get()
   status() {

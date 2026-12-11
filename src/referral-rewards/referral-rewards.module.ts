@@ -1,5 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { PrismaModule } from '../database/prisma.module';
+import { ChainWalletModule } from '../chain-wallet/chain-wallet.module';
+import { ReferralFamPayoutService } from './referral-fam-payout.service';
 import { ReferralRewardsService } from './referral-rewards.service';
 import {
   AdminReferralRewardsController,
@@ -8,9 +10,9 @@ import {
 
 @Global()
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, ChainWalletModule],
   controllers: [ReferralRewardsController, AdminReferralRewardsController],
-  providers: [ReferralRewardsService],
-  exports: [ReferralRewardsService],
+  providers: [ReferralRewardsService, ReferralFamPayoutService],
+  exports: [ReferralRewardsService, ReferralFamPayoutService],
 })
 export class ReferralRewardsModule {}
