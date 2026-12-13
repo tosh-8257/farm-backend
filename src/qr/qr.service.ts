@@ -154,10 +154,12 @@ export class QrService {
 
     try {
       const url = new URL(normalizedPayload);
-      const directPayPath = url.pathname.match(/\/pay\/([^/]+)\/?$/);
-      if (directPayPath) {
+      const merchantPath = url.pathname.match(
+        /\/(?:checkout|pay)\/([^/]+)\/?$/,
+      );
+      if (merchantPath) {
         const merchant = await this.prisma.merchants.findUnique({
-          where: { id: decodeURIComponent(directPayPath[1]) },
+          where: { id: decodeURIComponent(merchantPath[1]) },
         });
         if (!merchant || merchant.status !== 'approved') {
           throw new BadRequestException(
