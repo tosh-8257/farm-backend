@@ -3705,3 +3705,110 @@ model mk_tool_logs {
   @@index([user_id, created_at(sort: Desc)], map: "mk_tool_logs_user_created_idx")
   @@index([connection_id, created_at(sort: Desc)], map: "mk_tool_logs_conn_created_idx")
 }
+
+/// Mkulima AI Phase 5: Persistent Virtual Computer (Vultr API v2 isolated Linux desktop + persistent block storage).
+model mk_computers {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id              String    @db.Uuid
+  name                 String    @db.VarChar(120)
+  /// provisioning | running | suspended | stopped | error
+  status               String    @default("stopped") @db.VarChar(32)
+  provider             String    @default("vultr") @db.VarChar(40)
+  provider_instance_id String?   @db.VarChar(128)
+  provider_ip          String?   @db.VarChar(64)
+  region               String    @default("jnb") @db.VarChar(40)
+  plan                 String    @default("vc2-2c-4gb") @db.VarChar(60)
+  cpu_cores            Int       @default(2)
+  ram_mb               Int       @default(4096)
+  storage_limit_gb     Int       @default(20)
+  storage_used_mb      Int       @default(0)
+  persistent_volume_id String?   @db.VarChar(128)
+  /// manual | ai_control | paused
+  control_mode         String    @default("manual") @db.VarChar(24)
+  last_active_at       DateTime? @db.Timestamptz(6)
+  suspended_reason     String?   @db.VarChar(80)
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_computers_user_created_idx")
+  @@index([status, updated_at], map: "mk_computers_status_updated_idx")
+  @@index([provider_instance_id], map: "mk_computers_provider_instance_idx")
+}
+
+/// Mkulima AI Phase 5: Authenticated remote desktop & prepaid runtime billing sessions.
+model mk_computer_sessions {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  computer_id           String    @db.Uuid
+  user_id               String    @db.Uuid
+  /// active | paused_low_balance | ended | emergency_stopped
+  status                String    @default("active") @db.VarChar(32)
+  /// manual | ai_control
+  control_mode          String    @default("manual") @db.VarChar(24)
+  viewer_url            String?   @db.VarChar(512)
+  session_token_hash    String    @db.VarChar(128)
+  reservation_id        String?   @db.Uuid
+  allocated_limit_minor BigInt    @default(0)
+  settled_minor         BigInt    @default(0)
+  started_at            DateTime  @default(now()) @db.Timestamptz(6)
+  ended_at              DateTime? @db.Timestamptz(6)
+  duration_seconds      Int       @default(0)
+  expires_at            DateTime  @db.Timestamptz(6)
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([computer_id, created_at(sort: Desc)], map: "mk_computer_sessions_comp_created_idx")
+  @@index([user_id, status], map: "mk_computer_sessions_user_status_idx")
+}
+
+/// Mkulima AI Phase 5: Persistent file records on the user's Vultr block storage volume (preserved across logout & suspension).
+model mk_computer_storage {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  computer_id          String   @db.Uuid
+  user_id              String   @db.Uuid
+  volume_id            String?  @db.VarChar(128)
+  file_path            String   @db.VarChar(512)
+  size_bytes           BigInt   @default(0)
+  mime_type            String   @default("application/octet-stream") @db.VarChar(120)
+  sha256               String?  @db.VarChar(64)
+  content_text         String?
+  preserved_on_suspend Boolean  @default(true)
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([computer_id, file_path], map: "mk_computer_storage_comp_path_key")
+  @@index([user_id, computer_id], map: "mk_computer_storage_user_comp_idx")
+}
+
+/// Mkulima AI Phase 5: Internal compute usage & cost tracking (strictly admin-only; customer sees only Mkulima Usage Fees).
+model mk_computer_usage {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  computer_id           String   @db.Uuid
+  session_id            String?  @db.Uuid
+  user_id               String   @db.Uuid
+  runtime_seconds       Int      @default(0)
+  cpu_seconds           Int      @default(0)
+  storage_mb_hours      Decimal  @default(0) @db.Decimal(20, 4)
+  provider_cost_minor   BigInt   @default(0)
+  service_fee_minor     BigInt   @default(0)
+  customer_charge_minor BigInt   @default(0)
+  billing_record_id     String?  @db.Uuid
+  created_at            DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([computer_id, created_at(sort: Desc)], map: "mk_computer_usage_comp_created_idx")
+  @@index([user_id, created_at(sort: Desc)], map: "mk_computer_usage_user_created_idx")
+}
+
+/// Mkulima AI Phase 5: Immutable security & control audit log for virtual computer operations.
+model mk_computer_audit_logs {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  computer_id  String   @db.Uuid
+  user_id      String   @db.Uuid
+  /// user | ai_agent | system | admin
+  actor        String   @db.VarChar(24)
+  action       String   @db.VarChar(80)
+  details_json Json?
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([computer_id, created_at(sort: Desc)], map: "mk_computer_audit_comp_created_idx")
+  @@index([user_id, created_at(sort: Desc)], map: "mk_computer_audit_user_created_idx")
+}
