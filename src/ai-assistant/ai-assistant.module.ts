@@ -31,6 +31,12 @@ import {
   MkulimaPhase5AdminController,
   MkulimaPhase5Controller,
 } from './mkulima-phase5.controller';
+import { MkulimaAutomationService } from './mkulima-automation.service';
+import { MkulimaAdminDashboardService } from './mkulima-admin-dashboard.service';
+import {
+  MkulimaPhase6AdminController,
+  MkulimaPhase6Controller,
+} from './mkulima-phase6.controller';
 
 @Module({
   imports: [
@@ -50,6 +56,8 @@ import {
     MkulimaPhase4Controller,
     MkulimaPhase5Controller,
     MkulimaPhase5AdminController,
+    MkulimaPhase6Controller,
+    MkulimaPhase6AdminController,
   ],
   providers: [
     AiAssistantService,
@@ -69,6 +77,8 @@ import {
     MkulimaIntegrationService,
     MkulimaVultrProvider,
     MkulimaComputerService,
+    MkulimaAutomationService,
+    MkulimaAdminDashboardService,
   ],
   exports: [
     MkulimaBillingService,
@@ -84,6 +94,8 @@ import {
     MkulimaIntegrationService,
     MkulimaVultrProvider,
     MkulimaComputerService,
+    MkulimaAutomationService,
+    MkulimaAdminDashboardService,
   ],
 })
 export class AiAssistantModule {}
