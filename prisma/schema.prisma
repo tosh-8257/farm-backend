@@ -3886,3 +3886,443 @@ model mk_system_alerts {
   @@index([severity, created_at(sort: Desc)], map: "mk_system_alerts_severity_created_idx")
   @@index([category, created_at(sort: Desc)], map: "mk_system_alerts_category_created_idx")
 }
+
+
+// ============================================================================
+// FARM Community Group Chat, Business Campaign Marketplace & FAM Conversion
+// ============================================================================
+
+model community_groups {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug            String   @unique @db.VarChar(64)
+  name            String   @db.VarChar(120)
+  description     String?  @db.VarChar(500)
+  /// public_chat | announcements
+  group_type      String   @default("public_chat") @db.VarChar(32)
+  pinned_notice   String?  @db.VarChar(2000)
+  rules_text      String?  @db.VarChar(4000)
+  edit_window_sec Int      @default(900)
+  is_active       Boolean  @default(true)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+}
+
+model community_group_members {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  group_id        String    @db.Uuid
+  user_id         String    @db.Uuid
+  /// member | moderator | admin
+  role            String    @default("member") @db.VarChar(24)
+  muted_until     DateTime? @db.Timestamptz(6)
+  suspended_until DateTime? @db.Timestamptz(6)
+  banned_at       DateTime? @db.Timestamptz(6)
+  ban_reason      String?   @db.VarChar(500)
+  last_read_at    DateTime? @db.Timestamptz(6)
+  joined_at       DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@unique([group_id, user_id], map: "community_group_members_group_user_key")
+  @@index([user_id], map: "community_group_members_user_idx")
+}
+
+model community_messages {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  group_id        String    @db.Uuid
+  user_id         String    @db.Uuid
+  reply_to_id     String?   @db.Uuid
+  body            String    @db.VarChar(4000)
+  idempotency_key String?   @unique @db.VarChar(128)
+  edited_at       DateTime? @db.Timestamptz(6)
+  retracted_at    DateTime? @db.Timestamptz(6)
+  hidden_at       DateTime? @db.Timestamptz(6)
+  hidden_by       String?   @db.Uuid
+  hidden_reason   String?   @db.VarChar(500)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([group_id, created_at(sort: Desc)], map: "community_messages_group_created_idx")
+  @@index([user_id, created_at(sort: Desc)], map: "community_messages_user_created_idx")
+  @@index([reply_to_id], map: "community_messages_reply_idx")
+}
+
+model community_message_attachments {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  message_id  String   @db.Uuid
+  url         String   @db.VarChar(1000)
+  mime_type   String   @db.VarChar(100)
+  size_bytes  Int
+  filename    String?  @db.VarChar(255)
+  /// clean | pending | quarantined
+  scan_status String   @default("clean") @db.VarChar(24)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([message_id], map: "community_msg_attachments_msg_idx")
+}
+
+model community_message_reactions {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  message_id String   @db.Uuid
+  user_id    String   @db.Uuid
+  emoji      String   @db.VarChar(32)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([message_id, user_id, emoji], map: "community_msg_reactions_unique")
+  @@index([message_id], map: "community_msg_reactions_msg_idx")
+}
+
+model community_reports {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reporter_user_id String    @db.Uuid
+  target_user_id   String?   @db.Uuid
+  message_id       String?   @db.Uuid
+  /// spam | harassment | scam | impersonation | inappropriate_content | other
+  category         String    @db.VarChar(40)
+  reason           String    @db.VarChar(1000)
+  /// open | under_review | resolved | dismissed
+  status           String    @default("open") @db.VarChar(24)
+  reviewed_by      String?   @db.Uuid
+  review_note      String?   @db.VarChar(1000)
+  reviewed_at      DateTime? @db.Timestamptz(6)
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([status, created_at(sort: Desc)], map: "community_reports_status_idx")
+  @@index([message_id], map: "community_reports_msg_idx")
+}
+
+model community_moderation_actions {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor_user_id        String    @db.Uuid
+  target_user_id       String    @db.Uuid
+  message_id           String?   @db.Uuid
+  report_id            String?   @db.Uuid
+  /// warn | mute | suspend | ban | restore | hide_message | remove_message
+  action               String    @db.VarChar(32)
+  reason               String    @db.VarChar(1000)
+  expires_at           DateTime? @db.Timestamptz(6)
+  /// none | submitted | under_review | approved | rejected
+  appeal_status        String    @default("none") @db.VarChar(24)
+  appeal_reason        String?   @db.VarChar(1000)
+  appeal_submitted_at  DateTime? @db.Timestamptz(6)
+  appeal_reviewed_by   String?   @db.Uuid
+  appeal_reviewed_at   DateTime? @db.Timestamptz(6)
+  appeal_decision_note String?   @db.VarChar(1000)
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([target_user_id, created_at(sort: Desc)], map: "community_mod_actions_target_idx")
+  @@index([appeal_status, created_at(sort: Desc)], map: "community_mod_actions_appeal_idx")
+}
+
+model community_announcements {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  group_id       String    @db.Uuid
+  author_user_id String    @db.Uuid
+  title          String    @db.VarChar(200)
+  body           String    @db.VarChar(8000)
+  pinned         Boolean   @default(false)
+  important      Boolean   @default(false)
+  retracted_at   DateTime? @db.Timestamptz(6)
+  edited_at      DateTime? @db.Timestamptz(6)
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([group_id, pinned, created_at(sort: Desc)], map: "community_announcements_group_idx")
+}
+
+model community_user_preferences {
+  user_id                   String   @id @db.Uuid
+  mute_group_chat           Boolean  @default(false)
+  mute_announcements        Boolean  @default(false)
+  notify_replies_mentions   Boolean  @default(true)
+  notify_campaign_launches  Boolean  @default(true)
+  notify_campaign_deadlines Boolean  @default(true)
+  updated_at                DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+}
+
+model campaign_categories {
+  code        String   @id @db.VarChar(64)
+  name        String   @db.VarChar(120)
+  description String?  @db.VarChar(500)
+  active      Boolean  @default(true)
+  sort_order  Int      @default(0)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model business_campaigns {
+  id                          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  business_id                 String    @db.Uuid
+  created_by_user_id          String    @db.Uuid
+  category_code               String    @db.VarChar(64)
+  title                       String    @db.VarChar(160)
+  summary                     String    @db.VarChar(400)
+  description                 String    @db.VarChar(5000)
+  objective                   String    @db.VarChar(1000)
+  instructions_json           Json      @default("[]")
+  eligibility_text            String?   @db.VarChar(1500)
+  evidence_required           String    @db.VarChar(1500)
+  banner_url                  String?   @db.VarChar(1000)
+  support_contact             String?   @db.VarChar(255)
+  terms_text                  String    @db.VarChar(4000)
+  privacy_notice              String?   @db.VarChar(2000)
+  reward_per_participant_fam  Decimal   @db.Decimal(20, 6)
+  max_participants            Int
+  total_budget_fam            Decimal   @db.Decimal(20, 6)
+  platform_fee_fam            Decimal   @default(0) @db.Decimal(20, 6)
+  reserved_fam                Decimal   @default(0) @db.Decimal(20, 6)
+  paid_fam                    Decimal   @default(0) @db.Decimal(20, 6)
+  released_fam                Decimal   @default(0) @db.Decimal(20, 6)
+  approved_participants_count Int       @default(0)
+  allow_repeat_participation  Boolean   @default(false)
+  is_sponsored                Boolean   @default(false)
+  starts_at                   DateTime  @db.Timestamptz(6)
+  ends_at                     DateTime  @db.Timestamptz(6)
+  submission_deadline         DateTime? @db.Timestamptz(6)
+  /// draft | submitted_for_review | pending_funding | pending_admin_approval | scheduled | active | paused_by_business | paused_by_admin | completed | expired | rejected | cancelled
+  status                      String    @default("draft") @db.VarChar(32)
+  reviewed_by_user_id         String?   @db.Uuid
+  reviewed_at                 DateTime? @db.Timestamptz(6)
+  review_note                 String?   @db.VarChar(1000)
+  created_at                  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([business_id, status], map: "business_campaigns_biz_status_idx")
+  @@index([status, starts_at, ends_at], map: "business_campaigns_status_dates_idx")
+  @@index([category_code, status], map: "business_campaigns_cat_status_idx")
+}
+
+model campaign_participants {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaign_id        String   @db.Uuid
+  user_id            String   @db.Uuid
+  /// not_started | in_progress | submitted | under_review | changes_requested | approved | rejected | reward_processing | reward_credited | disputed
+  status             String   @default("in_progress") @db.VarChar(32)
+  flagged_suspicious Boolean  @default(false)
+  flag_reason        String?  @db.VarChar(500)
+  joined_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([campaign_id, user_id], map: "campaign_participants_camp_user_key")
+  @@index([user_id, joined_at(sort: Desc)], map: "campaign_participants_user_idx")
+}
+
+model campaign_submissions {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaign_id         String    @db.Uuid
+  participant_id      String    @db.Uuid
+  user_id             String    @db.Uuid
+  /// submitted | under_review | changes_requested | approved | rejected | reward_processing | reward_credited | disputed
+  status              String    @default("submitted") @db.VarChar(32)
+  notes               String?   @db.VarChar(3000)
+  proof_summary       String?   @db.VarChar(1500)
+  idempotency_key     String?   @unique @db.VarChar(128)
+  submitted_at        DateTime  @default(now()) @db.Timestamptz(6)
+  reviewed_by_user_id String?   @db.Uuid
+  reviewed_at         DateTime? @db.Timestamptz(6)
+  review_note         String?   @db.VarChar(1000)
+  reward_ledger_id    String?   @db.Uuid
+  flagged_suspicious  Boolean   @default(false)
+  flag_reason         String?   @db.VarChar(500)
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([campaign_id, status], map: "campaign_submissions_camp_status_idx")
+  @@index([user_id, created_at(sort: Desc)], map: "campaign_submissions_user_idx")
+}
+
+model campaign_submission_evidence {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submission_id String   @db.Uuid
+  /// image | video | link | document | text
+  evidence_type String   @db.VarChar(24)
+  url           String?  @db.VarChar(1000)
+  mime_type     String?  @db.VarChar(100)
+  size_bytes    Int?
+  caption       String?  @db.VarChar(500)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([submission_id], map: "campaign_sub_evidence_sub_idx")
+}
+
+model campaign_reviews {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submission_id    String   @db.Uuid
+  reviewer_user_id String   @db.Uuid
+  /// approved | rejected | changes_requested
+  decision         String   @db.VarChar(32)
+  reason           String?  @db.VarChar(1000)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([submission_id, created_at(sort: Desc)], map: "campaign_reviews_sub_idx")
+}
+
+model campaign_budget_reservations {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaign_id        String   @db.Uuid
+  business_id        String   @db.Uuid
+  amount_fam         Decimal  @db.Decimal(20, 6)
+  released_fam       Decimal  @default(0) @db.Decimal(20, 6)
+  /// active | partially_released | released | settled
+  status             String   @default("active") @db.VarChar(24)
+  idempotency_key    String   @unique @db.VarChar(128)
+  funding_source     String   @default("business_fam_allocation") @db.VarChar(64)
+  created_by_user_id String   @db.Uuid
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([campaign_id, status], map: "campaign_budget_res_camp_idx")
+  @@index([business_id], map: "campaign_budget_res_biz_idx")
+}
+
+model campaign_reward_ledger {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaign_id         String   @db.Uuid
+  business_id         String   @db.Uuid
+  user_id             String   @db.Uuid
+  submission_id       String   @unique @db.Uuid
+  amount_fam          Decimal  @db.Decimal(20, 6)
+  approver_user_id    String   @db.Uuid
+  credit_reference    String   @unique @db.VarChar(128)
+  idempotency_key     String   @unique @db.VarChar(128)
+  community_reward_id String?  @db.Uuid
+  /// credited | reversed
+  status              String   @default("credited") @db.VarChar(24)
+  note                String?  @db.VarChar(500)
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "campaign_reward_ledger_user_idx")
+  @@index([campaign_id], map: "campaign_reward_ledger_camp_idx")
+}
+
+model campaign_disputes {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaign_id         String    @db.Uuid
+  submission_id       String    @db.Uuid
+  user_id             String    @db.Uuid
+  reason              String    @db.VarChar(1500)
+  /// open | under_review | resolved_for_member | resolved_for_business | dismissed
+  status              String    @default("open") @db.VarChar(32)
+  resolved_by_user_id String?   @db.Uuid
+  resolution_note     String?   @db.VarChar(1000)
+  resolved_at         DateTime? @db.Timestamptz(6)
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([status, created_at(sort: Desc)], map: "campaign_disputes_status_idx")
+  @@index([submission_id], map: "campaign_disputes_sub_idx")
+}
+
+model campaign_audit_logs {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor_user_id String   @db.Uuid
+  campaign_id   String?  @db.Uuid
+  entity_type   String   @db.VarChar(64)
+  entity_id     String?  @db.VarChar(128)
+  action        String   @db.VarChar(80)
+  before_json   Json?
+  after_json    Json?
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([campaign_id, created_at(sort: Desc)], map: "campaign_audit_logs_camp_idx")
+  @@index([actor_user_id, created_at(sort: Desc)], map: "campaign_audit_logs_actor_idx")
+}
+
+model community_fam_allocations {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code            String   @unique @default("default") @db.VarChar(32)
+  total_fam       Decimal  @db.Decimal(20, 6)
+  reserved_fam    Decimal  @default(0) @db.Decimal(20, 6)
+  distributed_fam Decimal  @default(0) @db.Decimal(20, 6)
+  updated_by      String?  @db.Uuid
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model fam_conversion_config {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code               String   @unique @default("default") @db.VarChar(32)
+  conversion_enabled Boolean  @default(false)
+  min_fam            Decimal  @default(10) @db.Decimal(20, 6)
+  max_fam            Decimal  @default(50000) @db.Decimal(20, 6)
+  daily_user_cap_fam Decimal  @default(100000) @db.Decimal(20, 6)
+  fee_bps            Int      @default(0)
+  quote_ttl_seconds  Int      @default(300)
+  /// ledger_internal | onchain_algorand
+  settlement_mode    String   @default("ledger_internal") @db.VarChar(32)
+  paused_reason      String?  @db.VarChar(500)
+  updated_by         String?  @db.Uuid
+  second_approver_id String?  @db.Uuid
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model fam_conversion_rate_versions {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  version_number   Int       @unique
+  fam_to_farm_rate Decimal   @db.Decimal(20, 8)
+  fee_bps          Int       @default(0)
+  effective_from   DateTime  @default(now()) @db.Timestamptz(6)
+  effective_until  DateTime? @db.Timestamptz(6)
+  is_active        Boolean   @default(false)
+  created_by       String    @db.Uuid
+  approved_by      String?   @db.Uuid
+  note             String?   @db.VarChar(500)
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([is_active, effective_from(sort: Desc)], map: "fam_conv_rate_active_idx")
+}
+
+model fam_conversion_liquidity_records {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// deposit | withdrawal | conversion_debit | reversal_credit | adjustment
+  entry_type         String   @db.VarChar(32)
+  amount_farm        Decimal  @db.Decimal(30, 8)
+  balance_after_farm Decimal  @db.Decimal(30, 8)
+  reference          String   @unique @db.VarChar(128)
+  note               String?  @db.VarChar(500)
+  actor_user_id      String?  @db.Uuid
+  second_approver_id String?  @db.Uuid
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([created_at(sort: Desc)], map: "fam_conv_liquidity_created_idx")
+}
+
+model fam_conversion_quotes {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id           String   @db.Uuid
+  rate_version_id   String   @db.Uuid
+  fam_amount        Decimal  @db.Decimal(20, 6)
+  rate_fam_to_farm  Decimal  @db.Decimal(20, 8)
+  gross_farm_amount Decimal  @db.Decimal(30, 8)
+  fee_bps           Int      @default(0)
+  fee_farm_amount   Decimal  @db.Decimal(30, 8)
+  net_farm_amount   Decimal  @db.Decimal(30, 8)
+  /// active | consumed | expired | cancelled
+  status            String   @default("active") @db.VarChar(24)
+  expires_at        DateTime @db.Timestamptz(6)
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "fam_conv_quotes_user_idx")
+}
+
+model fam_conversion_transactions {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id               String    @db.Uuid
+  quote_id              String    @unique @db.Uuid
+  idempotency_key       String    @unique @db.VarChar(128)
+  fam_amount            Decimal   @db.Decimal(20, 6)
+  rate_fam_to_farm      Decimal   @db.Decimal(20, 8)
+  fee_farm_amount       Decimal   @db.Decimal(30, 8)
+  net_farm_amount       Decimal   @db.Decimal(30, 8)
+  fam_debit_reference   String    @unique @db.VarChar(128)
+  farm_credit_reference String    @unique @db.VarChar(128)
+  wallet_transaction_id String?   @db.Uuid
+  /// pending | completed | failed | reversed
+  status                String    @default("pending") @db.VarChar(24)
+  /// pending | confirmed | failed
+  settlement_status     String    @default("pending") @db.VarChar(24)
+  failure_reason        String?   @db.VarChar(500)
+  reversed_at           DateTime? @db.Timestamptz(6)
+  reversal_reference    String?   @db.VarChar(128)
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "fam_conv_tx_user_idx")
+  @@index([status, created_at(sort: Desc)], map: "fam_conv_tx_status_idx")
+}

@@ -98,4 +98,41 @@ export class WebsocketGateway
   emitBalanceUpdate(userId: string, balance: number) {
     this.emitToUser(userId, 'balance:update', { balance });
   }
+
+  @SubscribeMessage('community:join')
+  handleJoinCommunity(
+    @MessageBody() data: { groupSlug?: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const slug = (data?.groupSlug || 'farm-community').trim().slice(0, 64);
+    void client.join(`community:${slug}`);
+    return { event: 'community:joined', data: { group_slug: slug } };
+  }
+
+  @SubscribeMessage('community:leave')
+  handleLeaveCommunity(
+    @MessageBody() data: { groupSlug?: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const slug = (data?.groupSlug || 'farm-community').trim().slice(0, 64);
+    void client.leave(`community:${slug}`);
+    return { event: 'community:left', data: { group_slug: slug } };
+  }
+
+  @SubscribeMessage('community:typing')
+  handleCommunityTyping(
+    @MessageBody() data: { groupSlug?: string; displayName?: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const slug = (data?.groupSlug || 'farm-community').trim().slice(0, 64);
+    client.to(`community:${slug}`).emit('community:typing', {
+      group_slug: slug,
+      display_name: (data?.displayName || 'A member').slice(0, 60),
+    });
+  }
+
+  emitCommunityEvent(groupSlug: string, event: string, data: unknown) {
+    if (!this.server) return;
+    this.server.to(`community:${groupSlug}`).emit(event, data);
+  }
 }
