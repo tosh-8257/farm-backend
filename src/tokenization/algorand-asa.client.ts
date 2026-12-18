@@ -1,6 +1,6 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import algosdk from 'algosdk';
-import { algorandConfig } from './algorand-config';
+import { algorandConfig, issuerMnemonic } from './algorand-config';
 import {
   AlgoSigner,
   FEE_MULTIPLIER,
@@ -22,7 +22,7 @@ export class AlgorandAsaClient {
   issuerSigner(): AlgoSigner {
     try {
       return signerFromMnemonic(
-        process.env.ALGORAND_ISSUER_MNEMONIC!,
+        issuerMnemonic(),
         roleScheme('ALGORAND_ISSUER'),
       );
     } catch {
@@ -49,7 +49,7 @@ export class AlgorandAsaClient {
     try {
       // ed25519 or Falcon-1024 (ALGORAND_ISSUER_KEY_SCHEME / ALGORAND_KEY_SCHEME)
       acct = signerFromMnemonic(
-        process.env.ALGORAND_ISSUER_MNEMONIC!,
+        issuerMnemonic(),
         roleScheme('ALGORAND_ISSUER'),
       );
     } catch {

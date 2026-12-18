@@ -3,7 +3,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { TokenizationService } from './tokenization.service';
-import { algorandConfig } from './algorand-config';
+import { algorandConfig, issuerMnemonic } from './algorand-config';
 
 const PID = '11111111-1111-1111-1111-111111111111';
 const ENV = {
@@ -232,5 +232,39 @@ describe('Phase 5 – tokenization flow', () => {
     await expect(
       mocks({ claim: 0 }).svc.approveAndMint('a', 't1'),
     ).rejects.toThrow('not pending');
+  });
+});
+
+describe('Tokenization issuer fallback (CREATOR_WALLET_MNEMONIC)', () => {
+  const noIssuer = { ...ENV, ALGORAND_ISSUER_MNEMONIC: undefined };
+
+  it('enables tokenization from CREATOR_WALLET_MNEMONIC when the issuer var is unset', () => {
+    const env = { ...noIssuer, CREATOR_WALLET_MNEMONIC: 'creator words' };
+    const c = algorandConfig(env);
+    expect(c.enabled).toBe(true);
+    expect(c.missing).not.toContain('ALGORAND_ISSUER_MNEMONIC');
+    expect(issuerMnemonic(env)).toBe('creator words');
+    expect(JSON.stringify(c)).not.toContain('creator words');
+  });
+
+  it('prefers ALGORAND_ISSUER_MNEMONIC when both are set', () => {
+    const env = {
+      ...ENV,
+      ALGORAND_ISSUER_MNEMONIC: 'issuer words',
+      CREATOR_WALLET_MNEMONIC: 'creator words',
+    };
+    expect(algorandConfig(env).enabled).toBe(true);
+    expect(issuerMnemonic(env)).toBe('issuer words');
+  });
+
+  it('still reports ALGORAND_ISSUER_MNEMONIC missing when both are empty', () => {
+    const c = algorandConfig({
+      ...noIssuer,
+      ALGORAND_ISSUER_MNEMONIC: '  ',
+      CREATOR_WALLET_MNEMONIC: ' ',
+    });
+    expect(c.enabled).toBe(false);
+    expect(c.missing).toContain('ALGORAND_ISSUER_MNEMONIC');
+    expect(issuerMnemonic({})).toBe('');
   });
 });

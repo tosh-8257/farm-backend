@@ -17,6 +17,18 @@ export const REQUIRED_ENV = [
   'ALGORAND_ISSUER_MNEMONIC',
 ] as const;
 
+/**
+ * Issuer mnemonic: `ALGORAND_ISSUER_MNEMONIC` when set, otherwise the
+ * owner-approved fallback `CREATOR_WALLET_MNEMONIC`. Never logged.
+ */
+export function issuerMnemonic(env: NodeJS.ProcessEnv = process.env): string {
+  return (
+    env.ALGORAND_ISSUER_MNEMONIC?.trim() ||
+    env.CREATOR_WALLET_MNEMONIC?.trim() ||
+    ''
+  );
+}
+
 export interface AlgorandConfig {
   enabled: boolean;
   network: string;
@@ -35,8 +47,7 @@ export function algorandConfig(env = process.env): AlgorandConfig {
   if (!env.ALGORAND_NODE_URL?.trim()) missing.push('ALGORAND_NODE_URL');
   else if (!/^https:\/\//.test(env.ALGORAND_NODE_URL))
     problems.push('ALGORAND_NODE_URL must be https');
-  if (!env.ALGORAND_ISSUER_MNEMONIC?.trim())
-    missing.push('ALGORAND_ISSUER_MNEMONIC');
+  if (!issuerMnemonic(env)) missing.push('ALGORAND_ISSUER_MNEMONIC');
 
   const explicit = env.TOKENIZATION_NETWORK?.trim().toLowerCase() || '';
   const walletNet = env.ALGORAND_NETWORK?.trim().toLowerCase() || '';
