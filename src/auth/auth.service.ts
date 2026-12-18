@@ -497,7 +497,10 @@ export class AuthService implements OnModuleInit {
       biometric
     ) {
       const walletId = user.wallets[0]?.id;
-      const tokens = await this.issueTokens(user.id, userRole, walletId);
+      const persistent = await this.biometricsEnabledFor(user.id);
+      const tokens = await this.issueTokens(user.id, userRole, walletId, {
+        persistent,
+      });
       await this.prisma.user_sessions.create({
         data: {
           trusted_device_id: trustedDeviceId,
@@ -655,10 +658,12 @@ export class AuthService implements OnModuleInit {
       deviceId,
     );
     if (userRole === 'admin' || userRole === 'super_admin' || biometric) {
+      const persistent = await this.biometricsEnabledFor(user.id);
       const tokens = await this.issueTokens(
         user.id,
         userRole,
         user.wallets[0]?.id,
+        { persistent },
       );
       await this.prisma.user_sessions.create({
         data: {
@@ -836,10 +841,12 @@ export class AuthService implements OnModuleInit {
     }
 
     const walletId = user.wallets[0]?.id;
+    const persistent = await this.biometricsEnabledFor(user.id);
     const tokens = await this.issueTokens(
       user.id,
       pending.role.toString().toLowerCase(),
       walletId,
+      { persistent },
     );
     await this.prisma.user_sessions.create({
       data: {
@@ -1560,6 +1567,38 @@ export class AuthService implements OnModuleInit {
       }
     }
 
+    if (!session && (await this.biometricsEnabledFor(userId))) {
+      // Legacy sessions created before persistent biometric tokens may have an
+      // elapsed expires_at. While biometrics remain enabled and the session was
+      // never revoked or used, rotate it into a new persistent session.
+      const unrevoked = {
+        user_id: userId,
+        used_at: null,
+        OR: [{ is_revoked: false }, { is_revoked: null }],
+      };
+      const legacyCandidates = jwtId
+        ? await this.prisma.user_sessions
+            .findFirst({
+              where: { ...unrevoked, jwt_id: jwtId },
+              include,
+            })
+            .then((row) => (row ? [row] : []))
+        : ((await this.prisma.user_sessions.findMany({
+            where: unrevoked,
+            orderBy: { created_at: 'desc' },
+            take: 10,
+            include,
+          })) as any[]);
+      for (const candidate of legacyCandidates) {
+        if (
+          await verifyRefreshToken(rawRefreshToken, candidate.refresh_token)
+        ) {
+          session = candidate;
+          break;
+        }
+      }
+    }
+
     if (!session) {
       const recovered = await this.recoverLostRotation(
         userId,
@@ -1912,7 +1951,13 @@ export class AuthService implements OnModuleInit {
         'Turn on biometrics for this device before using them to stay signed in',
       );
     }
-    if (bio.device_id && bio.device_id !== input.device.device_id) {
+    const isLegacyGeneratedId =
+      typeof bio.device_id === 'string' && bio.device_id.startsWith('dev_');
+    if (
+      bio.device_id &&
+      !isLegacyGeneratedId &&
+      bio.device_id !== input.device.device_id
+    ) {
       throw new UnauthorizedException(
         'Biometrics are bound to a different device',
       );
@@ -1958,6 +2003,7 @@ export class AuthService implements OnModuleInit {
     await this.prisma.biometric_settings.update({
       where: { user_id: user.id },
       data: {
+        ...(isLegacyGeneratedId ? { device_id: input.device.device_id } : {}),
         last_verified_at: new Date(),
         verification_count: { increment: 1 },
         failed_attempts: 0,

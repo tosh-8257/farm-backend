@@ -39,6 +39,10 @@ function pointsOf(dto: QuoteDto): CargoPoints {
     delivery: { lat: dto.deliveryLat, lng: dto.deliveryLng },
   };
 }
+class CancelShipmentDto {
+  @IsOptional() @IsString() reason?: string;
+}
+
 class BookDto extends QuoteDto {
   @IsString() @MinLength(8) idempotencyKey!: string;
   @IsOptional() @IsString() pickupAddress?: string;
@@ -58,6 +62,11 @@ export class CargoController {
     private readonly cargo: CargoService,
     private readonly escrow: EscrowPayService,
   ) {}
+
+  @Get('zones')
+  zones() {
+    return this.cargo.listZones();
+  }
 
   @Post('quotes')
   quote(@Body() dto: QuoteDto) {
@@ -121,5 +130,14 @@ export class CargoController {
   @Get('shipments/:id/receipt')
   receipt(@CurrentUser() u: any, @Param('id', ParseUUIDPipe) id: string) {
     return this.cargo.receipt(u.id, id);
+  }
+
+  @Post('shipments/:id/cancel')
+  cancel(
+    @CurrentUser() u: any,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelShipmentDto,
+  ) {
+    return this.cargo.cancel(u.id, id, dto?.reason);
   }
 }

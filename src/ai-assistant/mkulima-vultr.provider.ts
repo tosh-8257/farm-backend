@@ -288,7 +288,9 @@ export class MkulimaVultrProvider {
       `/instances/${safeInst}`,
     );
     if (!res.instance?.id) {
-      throw new BadGatewayException('Vultr instance details unavailable.');
+      throw new BadGatewayException(
+        'Cloud desktop details are currently unavailable.',
+      );
     }
     return res.instance;
   }

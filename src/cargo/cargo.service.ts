@@ -46,6 +46,72 @@ export class CargoService {
     @Optional() private readonly maps?: MapboxService,
   ) {}
 
+  /** Public list of active cargo zones and routes for senders. */
+  async listZones() {
+    const rates = await this.prisma.cargo_rates.findMany({
+      where: { active: true },
+      orderBy: [{ from_zone: 'asc' }, { to_zone: 'asc' }],
+    });
+    const zones = Array.from(
+      new Set(rates.flatMap((r) => [r.from_zone, r.to_zone])),
+    ).sort();
+    return {
+      data: {
+        zones,
+        routes: rates.map((r) => ({
+          id: r.id,
+          from_zone: r.from_zone,
+          to_zone: r.to_zone,
+          base_fee_farm:
+            r.base_fee_farm == null ? null : Number(r.base_fee_farm),
+          per_kg_farm: r.per_kg_farm == null ? null : Number(r.per_kg_farm),
+          per_km_farm: r.per_km_farm == null ? null : Number(r.per_km_farm),
+          price_farm: Number(r.price_farm),
+        })),
+      },
+    };
+  }
+
+  /** Cancel a quoted or booked shipment owned by the caller before pickup. */
+  async cancel(userId: string, id: string, reason?: string) {
+    const shipment = await this.prisma.cargo_shipments.findFirst({
+      where: { id, user_id: userId },
+    });
+    if (!shipment) throw new NotFoundException('Shipment not found');
+    if (!cargoTransition(shipment.status, 'cancelled')) {
+      throw new BadRequestException(
+        'Shipment cannot be cancelled once it is ' + shipment.status,
+      );
+    }
+    const note = reason?.trim().slice(0, 280) || 'Cancelled by sender';
+    const updated = await this.prisma.cargo_shipments.update({
+      where: { id: shipment.id },
+      data: {
+        status: 'cancelled',
+        events: { create: { status: 'cancelled', note } },
+      },
+      include: { events: { orderBy: { created_at: 'asc' } } },
+    });
+    try {
+      await this.prisma.delivery_jobs.updateMany({
+        where: {
+          shipment_id: shipment.id,
+          status: { in: ['open', 'offered', 'assigned'] },
+        },
+        data: { status: 'cancelled' },
+      });
+    } catch {
+      // Delivery job may not exist or already be closed.
+    }
+    await this.notify?.once(
+      userId,
+      'shipment:' + shipment.id + ':cancelled',
+      'Shipment cancelled',
+      'Your cargo shipment was cancelled.',
+    );
+    return { data: this.publicShipment(updated) };
+  }
+
   /** Mapbox road route, or null when maps are off, points are missing or the call fails. */
   async routeFor(points?: CargoPoints) {
     if (!points || !validLatLng(points.pickup) || !validLatLng(points.delivery))

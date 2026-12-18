@@ -33,6 +33,14 @@ class UpdateBiometricsDto {
 
   @IsOptional()
   @IsString()
+  deviceId?: string;
+
+  @IsOptional()
+  @IsString()
+  device_id?: string;
+
+  @IsOptional()
+  @IsString()
   @Length(4, 6)
   pin?: string;
 }
@@ -49,6 +57,14 @@ class CreateBiometricsDto {
   @IsOptional()
   @IsString()
   biometricType?: string;
+
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
+
+  @IsOptional()
+  @IsString()
+  device_id?: string;
 
   @IsString()
   @Length(4, 6)
@@ -101,11 +117,19 @@ export class SecurityController {
         );
       }
       await this.confirmPin(user.id, dto.pin);
-      return this.svc.enableBiometrics(
-        user.id,
-        dto.deviceFingerprint,
-        dto.biometricType,
-      );
+      const clientDeviceId = dto.deviceId ?? dto.device_id;
+      return clientDeviceId
+        ? this.svc.enableBiometrics(
+            user.id,
+            dto.deviceFingerprint,
+            dto.biometricType,
+            clientDeviceId,
+          )
+        : this.svc.enableBiometrics(
+            user.id,
+            dto.deviceFingerprint,
+            dto.biometricType,
+          );
     } else {
       return this.svc.disableBiometrics(user.id);
     }
@@ -140,11 +164,19 @@ export class SecurityController {
     }
     await this.confirmPin(user.id, dto.pin);
 
-    return this.svc.enableBiometrics(
-      user.id,
-      dto.deviceFingerprint,
-      dto.biometricType,
-    );
+    const clientDeviceId = dto.deviceId ?? dto.device_id;
+    return clientDeviceId
+      ? this.svc.enableBiometrics(
+          user.id,
+          dto.deviceFingerprint,
+          dto.biometricType,
+          clientDeviceId,
+        )
+      : this.svc.enableBiometrics(
+          user.id,
+          dto.deviceFingerprint,
+          dto.biometricType,
+        );
   }
 
   @Permissions('security:read')
