@@ -13,7 +13,6 @@ import {
   VERSION_NEUTRAL,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Request, Response } from 'express';
 import { JwtGuard } from '../common/guards/jwt.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -23,8 +22,26 @@ import { MkulimaBillingService } from './mkulima-billing.service';
 import type { SpendingLimitsDto } from './mkulima-billing.service';
 import { AiProvider } from './ai-provider';
 
-interface AuthedRequest extends Request {
+/**
+ * Minimal request shape used here. Declared locally (not imported from
+ * 'express') because @types/express is a devDependency and Render's
+ * production install omits it.
+ */
+interface AuthedRequest {
   user: { id?: string; sub?: string; userId?: string };
+  headers: { accept?: string | string[] };
+  on(event: 'close', listener: () => void): unknown;
+}
+
+/** Minimal response shape (SSE streaming + JSON). */
+interface StreamResponse {
+  status(code: number): StreamResponse;
+  json(body: unknown): unknown;
+  setHeader(name: string, value: string): unknown;
+  flushHeaders?: () => void;
+  write(chunk: string): unknown;
+  end(): unknown;
+  writableEnded: boolean;
 }
 
 const uid = (req: AuthedRequest): string =>
@@ -54,7 +71,7 @@ export class MkulimaPhase1Controller {
   })
   async chat(
     @Req() req: AuthedRequest,
-    @Res() res: Response,
+    @Res() res: StreamResponse,
     @Body()
     body: {
       message: string;
