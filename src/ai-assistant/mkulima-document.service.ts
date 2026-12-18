@@ -21,6 +21,9 @@ import {
 
 export const MKULIMA_MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
+const UUID_STORAGE_KEY_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const ALLOWED_EXTENSIONS = new Set([
   '.pdf',
   '.docx',
@@ -326,8 +329,8 @@ export class MkulimaDocumentService {
     this.scanAndValidateBuffer(input.buffer, ext, mimeType);
 
     const sha256 = createHash('sha256').update(input.buffer).digest('hex');
-    const storageKey = `${userId}/${randomUUID()}-${safeName}`;
-    const userDir = path.join(this.storageRoot(), userId);
+    // Server-generated UUID key only: no user-controlled path segments.
+    const storageKey = randomUUID();
     const fullPath = path.join(this.storageRoot(), storageKey);
 
     const { extractedText, metadata } = await this.extractTextAndMetadata(
@@ -336,7 +339,7 @@ export class MkulimaDocumentService {
     );
 
     try {
-      await fs.mkdir(userDir, { recursive: true });
+      await fs.mkdir(this.storageRoot(), { recursive: true });
       await fs.writeFile(fullPath, input.buffer);
     } catch (err) {
       this.logger.warn(
@@ -385,8 +388,16 @@ export class MkulimaDocumentService {
   ): Promise<{ deleted: true; id: string }> {
     const row = await this.getFile(userId, id);
     await this.prismaAny().mk_files.delete({ where: { id: row.id } });
-    const fullPath = path.join(this.storageRoot(), row.storage_key);
-    await fs.unlink(fullPath).catch(() => undefined);
+    // Only delete an entry that actually exists in the storage directory and
+    // exactly matches the stored key, so no caller-influenced path is joined.
+    const entries = await fs.readdir(this.storageRoot()).catch(() => []);
+    const storedEntry = entries.find(
+      (name) => name === row.storage_key && UUID_STORAGE_KEY_RE.test(name),
+    );
+    if (storedEntry !== undefined) {
+      const fullPath = path.join(this.storageRoot(), storedEntry);
+      await fs.unlink(fullPath).catch(() => undefined);
+    }
     return { deleted: true, id: row.id };
   }
 
