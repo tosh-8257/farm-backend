@@ -63,12 +63,33 @@ export class CommunityService {
   }
 
   async allocation() {
+    const authAlloc = await this.prisma.community_fam_allocations.findUnique({
+      where: { code: 'default' },
+    });
     const g = await this.prisma.community_rewards.groupBy({
       by: ['status'],
       _sum: { amount_fam: true },
     });
     const by: Record<string, number> = {};
     for (const r of g) by[r.status] = num(r._sum.amount_fam);
+    if (authAlloc) {
+      const total = num(authAlloc.total_fam);
+      const reserved = num(authAlloc.reserved_fam);
+      const distributed = num(authAlloc.distributed_fam);
+      const committed = reserved + distributed;
+      return {
+        total,
+        reserved,
+        distributed,
+        committed,
+        remaining: Math.max(0, Number((total - committed).toFixed(6))),
+        pending: by.pending ?? 0,
+        approved: by.approved ?? 0,
+        paid: by.paid ?? 0,
+        rejected: by.rejected ?? 0,
+        configured: true,
+      };
+    }
     return allocationView(communityAllocation(), by);
   }
 
