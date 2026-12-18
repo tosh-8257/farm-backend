@@ -11,6 +11,8 @@ import { VoiceService } from './voice.service';
 import { CurrencyModule } from '../currency/currency.module';
 import { MkulimaBillingService } from './mkulima-billing.service';
 import { MkulimaBillingController } from './mkulima-billing.controller';
+import { MkulimaChatService } from './mkulima-chat.service';
+import { MkulimaPhase1Controller } from './mkulima-phase1.controller';
 
 @Module({
   imports: [
@@ -21,14 +23,19 @@ import { MkulimaBillingController } from './mkulima-billing.controller';
     AgentPaymentsModule,
     CurrencyModule,
   ],
-  controllers: [AiAssistantController, MkulimaBillingController],
+  controllers: [
+    AiAssistantController,
+    MkulimaBillingController,
+    MkulimaPhase1Controller,
+  ],
   providers: [
     AiAssistantService,
     AiProvider,
     AiToolsService,
     VoiceService,
     MkulimaBillingService,
+    MkulimaChatService,
   ],
-  exports: [MkulimaBillingService],
+  exports: [MkulimaBillingService, MkulimaChatService],
 })
 export class AiAssistantModule {}

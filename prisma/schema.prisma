@@ -3310,3 +3310,97 @@ model fam_bridge_transfers {
   @@index([user_id, created_at], map: "fam_bridge_transfers_user_created_idx")
   @@index([status, updated_at], map: "fam_bridge_transfers_status_idx")
 }
+
+/// Mkulima AI Phase 1: configured provider pricing rules (internal only).
+model mk_provider_pricing {
+  id                           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider                     String   @db.VarChar(50)
+  model                        String   @db.VarChar(100)
+  input_per_million_usd        Decimal  @db.Decimal(20, 8)
+  cached_input_per_million_usd Decimal? @db.Decimal(20, 8)
+  output_per_million_usd       Decimal  @db.Decimal(20, 8)
+  service_fee_rate             Decimal  @default(0.2000) @db.Decimal(10, 4)
+  is_active                    Boolean  @default(true)
+  created_at                   DateTime @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([provider, model], map: "mk_provider_pricing_provider_model_key")
+  @@index([is_active], map: "mk_provider_pricing_active_idx")
+}
+
+/// Mkulima AI Phase 1: user-configured spending controls (never exceed available wallet funds).
+model mk_spending_limits {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id                  String   @unique @db.Uuid
+  per_operation_limit_farm Decimal? @db.Decimal(30, 8)
+  daily_limit_farm         Decimal? @db.Decimal(30, 8)
+  monthly_limit_farm       Decimal? @db.Decimal(30, 8)
+  created_at               DateTime @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+}
+
+/// Mkulima AI Phase 1: atomic prepaid wallet reservations for billable operations.
+model mk_wallet_reservations {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id         String    @db.Uuid
+  wallet_id       String    @db.Uuid
+  idempotency_key String    @unique @db.VarChar(128)
+  conversation_id String?   @db.Uuid
+  task_id         String?   @db.VarChar(128)
+  provider        String    @default("xai") @db.VarChar(50)
+  model           String    @db.VarChar(100)
+  reserved_farm   Decimal   @db.Decimal(30, 8)
+  settled_farm    Decimal   @default(0) @db.Decimal(30, 8)
+  released_farm   Decimal   @default(0) @db.Decimal(30, 8)
+  /// reserved | settled | released | expired | failed
+  status          String    @default("reserved") @db.VarChar(24)
+  expires_at      DateTime  @db.Timestamptz(6)
+  settled_at      DateTime? @db.Timestamptz(6)
+  released_at     DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, status], map: "mk_wallet_reservations_user_status_idx")
+  @@index([status, expires_at], map: "mk_wallet_reservations_status_exp_idx")
+}
+
+/// Mkulima AI Phase 1: authoritative internal finance + customer receipt records.
+/// Customer-facing endpoints MUST sanitize to "Mkulima Usage Fees" only.
+model mk_billing_records {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  receipt_number         String   @unique @db.VarChar(64)
+  user_id                String   @db.Uuid
+  conversation_id        String?  @db.Uuid
+  task_id                String?  @db.VarChar(128)
+  reservation_id         String   @unique @db.Uuid
+  wallet_transaction_id  String?  @db.Uuid
+  transaction_ref        String?  @db.VarChar(255)
+  provider               String   @default("xai") @db.VarChar(50)
+  model                  String   @db.VarChar(100)
+  prompt_tokens          Int      @default(0)
+  cached_tokens          Int      @default(0)
+  completion_tokens      Int      @default(0)
+  total_tokens           Int      @default(0)
+  cost_source            String   @db.VarChar(24)
+  provider_cost_usd      Decimal  @db.Decimal(20, 10)
+  usd_kes_rate           Decimal  @db.Decimal(20, 8)
+  provider_cost_farm     Decimal  @db.Decimal(30, 8)
+  service_fee_rate       Decimal  @default(0.2000) @db.Decimal(10, 4)
+  service_fee_farm       Decimal  @db.Decimal(30, 8)
+  final_charge_farm      Decimal  @db.Decimal(30, 8)
+  customer_description   String   @default("Mkulima Usage Fees") @db.VarChar(255)
+  /// settled | failed | refunded | partially_refunded
+  settlement_status      String   @default("settled") @db.VarChar(24)
+  /// none | refunded | partial
+  refund_status          String   @default("none") @db.VarChar(24)
+  refunded_farm          Decimal  @default(0) @db.Decimal(30, 8)
+  refund_transaction_id  String?  @db.Uuid
+  refund_reason          String?  @db.VarChar(500)
+  reconciliation_details Json?
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_billing_records_user_created_idx")
+  @@index([settlement_status], map: "mk_billing_records_status_idx")
+  @@index([wallet_transaction_id], map: "mk_billing_records_tx_idx")
+}
