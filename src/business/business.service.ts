@@ -9,9 +9,7 @@ import {
 import { PrismaService } from '../database/prisma.service';
 import { newBusinessPublicCode } from './business-code';
 import { paginationParams, paginate } from '../common/utils/pagination.util';
-import {
-  SaveBusinessDraftDto,
-} from './business.dto';
+import { SaveBusinessDraftDto } from './business.dto';
 import { missingBusinessRequirements } from './business-requirements';
 
 export type BusinessStatus =
@@ -230,7 +228,7 @@ export class BusinessService {
     }
     return {
       data: this.ownerView(this.serialize(business)),
-      message: 'Business application is being processed by Didit.',
+      message: 'Business verification is currently being processed.',
     };
   }
 

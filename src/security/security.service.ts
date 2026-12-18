@@ -58,6 +58,7 @@ export class SecurityService {
     userId: string,
     deviceFingerprint: string,
     biometricType?: string,
+    clientDeviceId?: string,
   ) {
     if (!userId || !deviceFingerprint) {
       throw new BadRequestException(
@@ -69,7 +70,11 @@ export class SecurityService {
       where: { user_id: userId },
     });
 
-    const deviceId = this.generateDeviceId();
+    const normalizedClientId = clientDeviceId?.trim();
+    const deviceId =
+      normalizedClientId && normalizedClientId.length <= 128
+        ? normalizedClientId
+        : this.generateDeviceId();
 
     const settings = await this.prisma.biometric_settings.upsert({
       where: { user_id: userId },

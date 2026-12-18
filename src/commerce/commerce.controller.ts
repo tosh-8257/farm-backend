@@ -5,6 +5,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -94,6 +95,16 @@ export class MerchantDropshipController {
     private readonly commerce: CommerceService,
     private readonly escrow: EscrowPayService,
   ) {}
+
+  @Get('listings')
+  ownListings(
+    @CurrentUser() u: any,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.commerce.listOwnListings(u.id, { page, limit, status });
+  }
 
   @Post('listings')
   list(@CurrentUser() u: any, @Body() dto: ListingDto) {

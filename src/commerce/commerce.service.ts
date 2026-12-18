@@ -101,6 +101,52 @@ export class CommerceService {
     };
   }
 
+  async listOwnListings(
+    userId: string,
+    query: { page?: string; limit?: string; status?: string } = {},
+  ) {
+    const merchant = await this.approvedMerchant(userId);
+    const page = Math.max(1, Number(query.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit ?? 20) || 20));
+    const where: Prisma.store_listingsWhereInput = {
+      merchant_id: merchant.id,
+      ...(query.status?.trim() ? { status: query.status.trim() } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.store_listings.findMany({
+        where,
+        orderBy: { created_at: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          variant: {
+            include: {
+              product: { select: { id: true, name: true, category: true } },
+            },
+          },
+        },
+      }),
+      this.prisma.store_listings.count({ where }),
+    ]);
+    return {
+      data: rows.map((row) => ({
+        id: row.id,
+        variant_id: row.variant_id,
+        sku: row.variant.sku,
+        product_id: row.variant.product.id,
+        product_name: row.variant.product.name,
+        category: row.variant.product.category,
+        wholesale_price: Number(row.variant.wholesale_price),
+        retail_price: Number(row.retail_price),
+        stock: row.variant.stock,
+        status: row.status,
+        review_note: row.review_note,
+        created_at: row.created_at,
+      })),
+      meta: { page, limit, total },
+    };
+  }
+
   async importListing(userId: string, variantId: string, retailPrice: number) {
     const merchant = await this.approvedMerchant(userId);
     if (!(retailPrice > 0))

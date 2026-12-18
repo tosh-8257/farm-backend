@@ -33,6 +33,40 @@ export const ON_INVEST_REQUESTABLE = [
   'submitted',
   'approved',
 ];
+/**
+ * Auto-tokenize submitted projects as soon as they are approved.
+ * Defaults ON unless explicitly disabled with AUTO_TOKENIZE_ON_APPROVAL=false.
+ */
+export function autoTokenizeOnApprovalEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (env.AUTO_TOKENIZE_ON_APPROVAL ?? '').trim().toLowerCase() !== 'false';
+}
+
+/** Derive a valid Algorand ASA asset_name (<= 32 UTF-8 bytes) and unit_name (1..8 A-Z0-9). */
+export function deriveProjectTokenNames(
+  projectName: string | null | undefined,
+  projectId: string,
+): { assetName: string; unitName: string } {
+  const raw = (projectName ?? '').trim() || 'FARM Project';
+  let assetName = raw;
+  while (Buffer.byteLength(assetName, 'utf8') > 32) {
+    assetName = assetName.slice(0, -1).trim();
+  }
+  if (!assetName) assetName = 'FARM Project';
+
+  const alpha = raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '')
+    .slice(0, 5);
+  const idTail = projectId
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '')
+    .slice(0, 3);
+  const unitName = ('F' + alpha + idTail).slice(0, 8) || 'FARMTOK';
+  return { assetName, unitName };
+}
+
 /** Min ALGO a wallet must be able to spend before an ASA opt-in (0.1 + fee). */
 export const OPT_IN_NEED = 101_000n;
 export const MAX_ATTEMPTS = 10;

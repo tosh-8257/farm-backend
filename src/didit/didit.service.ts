@@ -781,19 +781,19 @@ export class DiditService {
                 const notification = {
                   approved: {
                     title: 'Business verified',
-                    body: 'Didit verified your business. Your business account is approved.',
+                    body: 'Your business has been verified and your business account is approved.',
                   },
                   rejected: {
                     title: 'Business verification declined',
-                    body: 'Didit could not verify your business. Review your application and try again.',
+                    body: 'We could not verify your business. Review your application and try again.',
                   },
                   more_information_required: {
                     title: 'More business information needed',
-                    body: 'Didit needs more information to verify your business.',
+                    body: 'Additional details are needed to complete your business verification.',
                   },
                   under_review: {
                     title: 'Business verification in progress',
-                    body: 'Didit is processing your business verification.',
+                    body: 'Your business verification is currently being processed.',
                   },
                 }[nextBusinessStatus];
                 await transaction.notifications.create({

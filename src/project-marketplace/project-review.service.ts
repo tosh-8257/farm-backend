@@ -174,6 +174,10 @@ export class ProjectReviewService {
       consolidation_fee = await this.closeRound(id, adminId);
       tokens = (await this.delivery?.closeOnInvest(id)) ?? null;
     }
+    let tokenization: any = null;
+    if (action === 'approve' && this.tokens?.autoTokenizeOnApproval) {
+      tokenization = await this.tokens.autoTokenizeOnApproval(adminId, id);
+    }
     let refunds: { refunded: number; amount: number; share: number } | null =
       null;
     if (action === 'cancel') {
@@ -183,7 +187,14 @@ export class ProjectReviewService {
     }
     await this.notifyOwner(p, action, notes);
     return {
-      data: { id, status: rule.to, refunds, consolidation_fee, tokens },
+      data: {
+        id,
+        status: rule.to,
+        refunds,
+        consolidation_fee,
+        tokens,
+        tokenization,
+      },
     };
   }
 

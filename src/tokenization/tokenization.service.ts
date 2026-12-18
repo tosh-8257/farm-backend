@@ -14,7 +14,13 @@ import { projectApplicationGaps } from '../project-marketplace/project-rules';
 import { NotificationsService } from '../notifications/notifications.service';
 import { notifyProjectOwner } from '../project-marketplace/project-owner-notify';
 import { TokenBuybackService, buybackEnabled } from './token-buyback.service';
-import { ON_INVEST_REQUESTABLE, onInvestConfig, unitsFor } from './on-invest';
+import {
+  ON_INVEST_REQUESTABLE,
+  autoTokenizeOnApprovalEnabled,
+  deriveProjectTokenNames,
+  onInvestConfig,
+  unitsFor,
+} from './on-invest';
 
 /** 1 token unit represents 1 FARM of principal invested (whole units only). */
 export const UNIT_PRICE = 1;
@@ -50,6 +56,7 @@ export class TokenizationService {
       data: {
         enabled: c.enabled,
         on_invest_enabled: onInvestConfig().enabled,
+        auto_tokenize_on_approval: autoTokenizeOnApprovalEnabled(),
         network: c.network,
         network_source: c.network_source,
         missing: c.missing,
@@ -496,6 +503,95 @@ export class TokenizationService {
         : new ServiceUnavailableException(
             'Asset creation failed; you can retry',
           );
+    }
+  }
+
+  /**
+   * Automatically tokenize a submitted project when an admin approves it.
+   * Idempotent: never double-tokenizes an already-created token, and never
+   * rolls back project approval if on-chain minting fails or env vars are not
+   * yet enabled — instead records status/error so an admin can retry cleanly.
+   */
+  async autoTokenizeOnApproval(adminId: string, projectId: string) {
+    if (!autoTokenizeOnApprovalEnabled()) {
+      return { status: 'disabled' as const };
+    }
+    const project = await this.prisma.investment_projects.findUnique({
+      where: { id: projectId },
+      include: { token: true },
+    });
+    if (!project) return { status: 'not_found' as const };
+    if (project.token?.status === 'created') {
+      return {
+        status: 'already_tokenized' as const,
+        token: shape(project.token),
+      };
+    }
+    if (project.token?.status === 'rejected') {
+      return { status: 'skipped_rejected' as const };
+    }
+
+    const total = unitsFor(project.target_amount as any);
+    if (total < 1n) {
+      return { status: 'skipped_no_target' as const };
+    }
+
+    const cfg = onInvestConfig();
+    let tokenRow = project.token;
+    if (!tokenRow) {
+      const { assetName, unitName } = deriveProjectTokenNames(
+        project.project_name,
+        project.id,
+      );
+      tokenRow = await this.prisma.project_tokens.create({
+        data: {
+          project_id: project.id,
+          status: 'requested',
+          mode: 'on_invest',
+          network: cfg.network,
+          asset_name: assetName,
+          unit_name: unitName,
+          unit_price: 1,
+          total_units: total,
+          requested_by: adminId,
+          error: cfg.enabled
+            ? null
+            : (
+                'Queued for tokenization: missing ' +
+                [...cfg.missing, ...cfg.problems].join(', ')
+              ).slice(0, 500),
+        },
+      });
+    }
+
+    if (!cfg.enabled) {
+      return {
+        status: 'queued' as const,
+        token: shape(tokenRow),
+        missing: cfg.missing,
+        problems: cfg.problems,
+      };
+    }
+
+    try {
+      const minted = await this.mintOnInvest(adminId, tokenRow.id);
+      return { status: 'created' as const, token: minted.data };
+    } catch (e: any) {
+      const msg = String(e?.message ?? 'Auto-tokenization failed').slice(
+        0,
+        500,
+      );
+      this.log.warn(
+        'Auto-tokenization on approval failed for project ' +
+          projectId +
+          ': ' +
+          msg,
+      );
+      return {
+        status: 'failed' as const,
+        token_id: tokenRow.id,
+        error: msg,
+      };
     }
   }
 
