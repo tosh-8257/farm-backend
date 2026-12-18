@@ -154,7 +154,7 @@ describe('MkulimaBillingService', () => {
     expect(() => svc.sttCostUsd('x', 10)).toThrow(/No price/);
   });
 
-  it('charges cost x 1.25 from the wallet and books the 25% as fee on mkulima_usage', async () => {
+  it('charges cost x 1.20 from the wallet and books the 20% as fee on mkulima_usage', async () => {
     const { svc, created } = make({
       MKULIMA_BILLING_ENABLED: 'true',
       MKULIMA_PRICE_TABLE: TABLE,
@@ -168,11 +168,11 @@ describe('MkulimaBillingService', () => {
     });
     const t = created.tx[0];
     expect(t.transaction_type).toBe('mkulima_usage');
-    expect(t.description).toBe('Mkulima AI');
+    expect(t.description).toBe('Mkulima Usage Fees');
     expect(t.status).toBe('pending');
     expect(t.transaction_reference).toMatch(/^MKAI-\d{8}-u$/);
-    expect(t.amount).toBeCloseTo(0.4875, 8);
-    expect(t.fee).toBeCloseTo(0.0975, 8);
+    expect(t.amount).toBeCloseTo(0.468, 8);
+    expect(t.fee).toBeCloseTo(0.078, 8);
     expect(t.receiver_wallet_id).toBe('pw');
     expect(created.ledger.map((l: any) => l.entry_type)).toEqual([
       'debit',
@@ -196,7 +196,7 @@ describe('MkulimaBillingService', () => {
       audioSeconds: 30,
     });
     // 0.5 min * 0.006 = 0.003 USD -> 0.39 FARM -> 0.4875 charged
-    expect(created.tx[0].amount).toBeCloseTo(0.4875, 8);
+    expect(created.tx[0].amount).toBeCloseTo(0.468, 8);
     expect(created.usage[0].audio_seconds).toBe(30);
   });
 
@@ -212,9 +212,9 @@ describe('MkulimaBillingService', () => {
       usages: [usage({ prompt_tokens: 1000, output_tokens: 100 })],
     });
     expect(created.tx[0].amount).toBeCloseTo(0.1, 8);
-    expect(created.tx[0].fee).toBeCloseTo(0.0975, 8);
+    expect(created.tx[0].fee).toBeCloseTo(0.078, 8);
     expect(created.usage[0].status).toBe('partial');
-    expect(created.usage[0].shortfall_farm).toBeCloseTo(0.3875, 8);
+    expect(created.usage[0].shortfall_farm).toBeCloseTo(0.368, 8);
   });
 
   it('blocks with a plain 402 top-up message when the balance is too low', async () => {
@@ -262,8 +262,8 @@ describe('MkulimaBillingService', () => {
       usages: u,
     });
     expect(created.tx).toHaveLength(1);
-    expect(created.tx[0].amount).toBeCloseTo(0.975, 8);
-    expect(created.tx[0].fee).toBeCloseTo(0.195, 8);
+    expect(created.tx[0].amount).toBeCloseTo(0.936, 8);
+    expect(created.tx[0].fee).toBeCloseTo(0.156, 8);
     expect(tx.wallets.updateMany).toHaveBeenCalledTimes(2);
     expect(created.usage).toHaveLength(2);
   });
