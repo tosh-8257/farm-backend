@@ -16,6 +16,12 @@ import { MkulimaPhase1Controller } from './mkulima-phase1.controller';
 import { MkulimaAgentsService } from './mkulima-agents.service';
 import { MkulimaTasksService } from './mkulima-tasks.service';
 import { MkulimaPhase2Controller } from './mkulima-phase2.controller';
+import { MkulimaSearchService } from './mkulima-search.service';
+import { MkulimaMediaService } from './mkulima-media.service';
+import { MkulimaDocumentService } from './mkulima-document.service';
+import { MkulimaCodingService } from './mkulima-coding.service';
+import { MkulimaVoiceService } from './mkulima-voice.service';
+import { MkulimaPhase3Controller } from './mkulima-phase3.controller';
 
 @Module({
   imports: [
@@ -31,6 +37,7 @@ import { MkulimaPhase2Controller } from './mkulima-phase2.controller';
     MkulimaBillingController,
     MkulimaPhase1Controller,
     MkulimaPhase2Controller,
+    MkulimaPhase3Controller,
   ],
   providers: [
     AiAssistantService,
@@ -41,12 +48,22 @@ import { MkulimaPhase2Controller } from './mkulima-phase2.controller';
     MkulimaChatService,
     MkulimaAgentsService,
     MkulimaTasksService,
+    MkulimaSearchService,
+    MkulimaMediaService,
+    MkulimaDocumentService,
+    MkulimaCodingService,
+    MkulimaVoiceService,
   ],
   exports: [
     MkulimaBillingService,
     MkulimaChatService,
     MkulimaAgentsService,
     MkulimaTasksService,
+    MkulimaSearchService,
+    MkulimaMediaService,
+    MkulimaDocumentService,
+    MkulimaCodingService,
+    MkulimaVoiceService,
   ],
 })
 export class AiAssistantModule {}
