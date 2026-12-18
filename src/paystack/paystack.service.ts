@@ -448,7 +448,11 @@ export class PaystackService {
             );
           })
           .map((bank: any) => bank.bank_code)
-          .map((bankCode: unknown) => String(bankCode ?? ''))
+          .map((bankCode: unknown) =>
+            typeof bankCode === 'string' || typeof bankCode === 'number'
+              ? String(bankCode)
+              : '',
+          )
           .filter(Boolean),
       );
       if (matchingCodes.size === 1) return [...matchingCodes][0];

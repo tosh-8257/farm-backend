@@ -20,7 +20,7 @@ export class HealthService {
       db = 'error';
     }
 
-    let redisStatus = 'unknown';
+    let redisStatus: string;
     let redisLatency: number | null = null;
     try {
       if (this.redis) {

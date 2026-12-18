@@ -278,7 +278,7 @@ export class AdminController {
     // Only a SUPER_ADMIN may change roles (prevents admin -> super_admin escalation).
     if (
       dto.role !== undefined &&
-      String(u?.role ?? '').toLowerCase() !== UserRole.SUPER_ADMIN
+      String(u?.role ?? '').toLowerCase() !== String(UserRole.SUPER_ADMIN)
     ) {
       throw new ForbiddenException('Only a super admin can change user roles');
     }
