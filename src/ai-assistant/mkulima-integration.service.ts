@@ -811,7 +811,7 @@ export class MkulimaIntegrationService {
     const redirectUri =
       input.redirect_uri?.trim() ||
       this.config.get<string>('MKULIMA_OAUTH_REDIRECT_URI') ||
-      'https://farmapp-e2145.web.app/mkulima/oauth/callback';
+      'https://farmpay.africa/mkulima/oauth/callback';
 
     const connection = await this.prisma.mk_user_connections.create({
       data: {
@@ -885,7 +885,7 @@ export class MkulimaIntegrationService {
     const redirectUri =
       input.redirect_uri?.trim() ||
       this.config.get<string>('MKULIMA_OAUTH_REDIRECT_URI') ||
-      'https://farmapp-e2145.web.app/mkulima/oauth/callback';
+      'https://farmpay.africa/mkulima/oauth/callback';
 
     const tokenResp = await fetch(spec.tokenUrl, {
       method: 'POST',
