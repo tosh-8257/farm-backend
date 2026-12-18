@@ -55,7 +55,7 @@ export function shopifyConfig(env: NodeJS.ProcessEnv = process.env) {
     returnUrl:
       trimUrl(env.STORE_CONNECT_RETURN_URL) ||
       trimUrl(env.FRONTEND_URL) ||
-      'https://farmapp-e2145.web.app',
+      'https://farmpay.africa',
   };
 }
 
