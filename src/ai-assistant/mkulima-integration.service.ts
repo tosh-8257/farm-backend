@@ -32,6 +32,14 @@ export interface OAuthProviderSpec {
   defaultApiBaseUrl?: string;
 }
 
+/**
+ * OAuth 2.0 provider specs for every built-in `oauth2` Connect Apps integration.
+ * Google apps share MKULIMA_OAUTH_GOOGLE_*, Microsoft 365 apps share
+ * MKULIMA_OAUTH_MICROSOFT_*, Meta apps (Facebook, Instagram, WhatsApp Business)
+ * share MKULIMA_OAUTH_META_*, and Jira/Confluence share MKULIMA_OAUTH_ATLASSIAN_*.
+ * Providers without a defaultApiBaseUrl are account/store/site-specific and need
+ * a per-connection HTTPS base URL (see INTEGRATION_ENDPOINT_SPECS).
+ */
 export const OAUTH_PROVIDER_SPECS: Record<string, OAuthProviderSpec> = {
   'google-drive': {
     authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
@@ -81,7 +89,305 @@ export const OAUTH_PROVIDER_SPECS: Record<string, OAuthProviderSpec> = {
     clientSecretEnv: 'MKULIMA_OAUTH_SLACK_CLIENT_SECRET',
     defaultApiBaseUrl: 'https://slack.com/api',
   },
+  'google-sheets': {
+    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+    clientIdEnv: 'MKULIMA_OAUTH_GOOGLE_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_GOOGLE_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://sheets.googleapis.com/v4',
+  },
+  'google-docs': {
+    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+    clientIdEnv: 'MKULIMA_OAUTH_GOOGLE_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_GOOGLE_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://docs.googleapis.com/v1',
+  },
+  youtube: {
+    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+    clientIdEnv: 'MKULIMA_OAUTH_GOOGLE_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_GOOGLE_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://www.googleapis.com/youtube/v3',
+  },
+  outlook: {
+    authorizeUrl:
+      'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+    tokenUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    clientIdEnv: 'MKULIMA_OAUTH_MICROSOFT_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_MICROSOFT_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://graph.microsoft.com/v1.0',
+  },
+  'microsoft-teams': {
+    authorizeUrl:
+      'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+    tokenUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    clientIdEnv: 'MKULIMA_OAUTH_MICROSOFT_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_MICROSOFT_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://graph.microsoft.com/v1.0',
+  },
+  onedrive: {
+    authorizeUrl:
+      'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+    tokenUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    clientIdEnv: 'MKULIMA_OAUTH_MICROSOFT_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_MICROSOFT_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://graph.microsoft.com/v1.0',
+  },
+  facebook: {
+    authorizeUrl: 'https://www.facebook.com/v21.0/dialog/oauth',
+    tokenUrl: 'https://graph.facebook.com/v21.0/oauth/access_token',
+    clientIdEnv: 'MKULIMA_OAUTH_META_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_META_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://graph.facebook.com/v21.0',
+  },
+  instagram: {
+    authorizeUrl: 'https://www.facebook.com/v21.0/dialog/oauth',
+    tokenUrl: 'https://graph.facebook.com/v21.0/oauth/access_token',
+    clientIdEnv: 'MKULIMA_OAUTH_META_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_META_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://graph.facebook.com/v21.0',
+  },
+  'whatsapp-business': {
+    authorizeUrl: 'https://www.facebook.com/v21.0/dialog/oauth',
+    tokenUrl: 'https://graph.facebook.com/v21.0/oauth/access_token',
+    clientIdEnv: 'MKULIMA_OAUTH_META_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_META_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://graph.facebook.com/v21.0',
+  },
+  discord: {
+    authorizeUrl: 'https://discord.com/oauth2/authorize',
+    tokenUrl: 'https://discord.com/api/oauth2/token',
+    clientIdEnv: 'MKULIMA_OAUTH_DISCORD_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_DISCORD_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://discord.com/api/v10',
+  },
+  zoom: {
+    authorizeUrl: 'https://zoom.us/oauth/authorize',
+    tokenUrl: 'https://zoom.us/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_ZOOM_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_ZOOM_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.zoom.us/v2',
+  },
+  mailchimp: {
+    authorizeUrl: 'https://login.mailchimp.com/oauth2/authorize',
+    tokenUrl: 'https://login.mailchimp.com/oauth2/token',
+    clientIdEnv: 'MKULIMA_OAUTH_MAILCHIMP_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_MAILCHIMP_CLIENT_SECRET',
+  },
+  'x-twitter': {
+    authorizeUrl: 'https://x.com/i/oauth2/authorize',
+    tokenUrl: 'https://api.x.com/2/oauth2/token',
+    clientIdEnv: 'MKULIMA_OAUTH_X_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_X_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.x.com/2',
+  },
+  linkedin: {
+    authorizeUrl: 'https://www.linkedin.com/oauth/v2/authorization',
+    tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
+    clientIdEnv: 'MKULIMA_OAUTH_LINKEDIN_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_LINKEDIN_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.linkedin.com/v2',
+  },
+  tiktok: {
+    authorizeUrl: 'https://www.tiktok.com/v2/auth/authorize/',
+    tokenUrl: 'https://open.tiktokapis.com/v2/oauth/token/',
+    clientIdEnv: 'MKULIMA_OAUTH_TIKTOK_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_TIKTOK_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://open.tiktokapis.com/v2',
+  },
+  airtable: {
+    authorizeUrl: 'https://airtable.com/oauth2/v1/authorize',
+    tokenUrl: 'https://airtable.com/oauth2/v1/token',
+    clientIdEnv: 'MKULIMA_OAUTH_AIRTABLE_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_AIRTABLE_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.airtable.com/v0',
+  },
+  asana: {
+    authorizeUrl: 'https://app.asana.com/-/oauth_authorize',
+    tokenUrl: 'https://app.asana.com/-/oauth_token',
+    clientIdEnv: 'MKULIMA_OAUTH_ASANA_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_ASANA_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://app.asana.com/api/1.0',
+  },
+  monday: {
+    authorizeUrl: 'https://auth.monday.com/oauth2/authorize',
+    tokenUrl: 'https://auth.monday.com/oauth2/token',
+    clientIdEnv: 'MKULIMA_OAUTH_MONDAY_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_MONDAY_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.monday.com/v2',
+  },
+  linear: {
+    authorizeUrl: 'https://linear.app/oauth/authorize',
+    tokenUrl: 'https://api.linear.app/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_LINEAR_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_LINEAR_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.linear.app',
+  },
+  jira: {
+    authorizeUrl: 'https://auth.atlassian.com/authorize',
+    tokenUrl: 'https://auth.atlassian.com/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_ATLASSIAN_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_ATLASSIAN_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.atlassian.com',
+  },
+  confluence: {
+    authorizeUrl: 'https://auth.atlassian.com/authorize',
+    tokenUrl: 'https://auth.atlassian.com/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_ATLASSIAN_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_ATLASSIAN_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.atlassian.com',
+  },
+  calendly: {
+    authorizeUrl: 'https://auth.calendly.com/oauth/authorize',
+    tokenUrl: 'https://auth.calendly.com/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_CALENDLY_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_CALENDLY_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.calendly.com',
+  },
+  dropbox: {
+    authorizeUrl: 'https://www.dropbox.com/oauth2/authorize',
+    tokenUrl: 'https://api.dropboxapi.com/oauth2/token',
+    clientIdEnv: 'MKULIMA_OAUTH_DROPBOX_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_DROPBOX_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.dropboxapi.com/2',
+  },
+  box: {
+    authorizeUrl: 'https://account.box.com/api/oauth2/authorize',
+    tokenUrl: 'https://api.box.com/oauth2/token',
+    clientIdEnv: 'MKULIMA_OAUTH_BOX_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_BOX_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.box.com/2.0',
+  },
+  stripe: {
+    authorizeUrl: 'https://connect.stripe.com/oauth/authorize',
+    tokenUrl: 'https://connect.stripe.com/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_STRIPE_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_STRIPE_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.stripe.com/v1',
+  },
+  quickbooks: {
+    authorizeUrl: 'https://appcenter.intuit.com/connect/oauth2',
+    tokenUrl: 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer',
+    clientIdEnv: 'MKULIMA_OAUTH_QUICKBOOKS_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_QUICKBOOKS_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://quickbooks.api.intuit.com/v3',
+  },
+  xero: {
+    authorizeUrl: 'https://login.xero.com/identity/connect/authorize',
+    tokenUrl: 'https://identity.xero.com/connect/token',
+    clientIdEnv: 'MKULIMA_OAUTH_XERO_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_XERO_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.xero.com/api.xro/2.0',
+  },
+  hubspot: {
+    authorizeUrl: 'https://app.hubspot.com/oauth/authorize',
+    tokenUrl: 'https://api.hubapi.com/oauth/v1/token',
+    clientIdEnv: 'MKULIMA_OAUTH_HUBSPOT_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_HUBSPOT_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.hubapi.com',
+  },
+  salesforce: {
+    authorizeUrl: 'https://login.salesforce.com/services/oauth2/authorize',
+    tokenUrl: 'https://login.salesforce.com/services/oauth2/token',
+    clientIdEnv: 'MKULIMA_OAUTH_SALESFORCE_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_SALESFORCE_CLIENT_SECRET',
+  },
+  figma: {
+    authorizeUrl: 'https://www.figma.com/oauth',
+    tokenUrl: 'https://api.figma.com/v1/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_FIGMA_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_FIGMA_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.figma.com/v1',
+  },
+  canva: {
+    authorizeUrl: 'https://www.canva.com/api/oauth/authorize',
+    tokenUrl: 'https://api.canva.com/rest/v1/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_CANVA_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_CANVA_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://api.canva.com/rest/v1',
+  },
+  gitlab: {
+    authorizeUrl: 'https://gitlab.com/oauth/authorize',
+    tokenUrl: 'https://gitlab.com/oauth/token',
+    clientIdEnv: 'MKULIMA_OAUTH_GITLAB_CLIENT_ID',
+    clientSecretEnv: 'MKULIMA_OAUTH_GITLAB_CLIENT_SECRET',
+    defaultApiBaseUrl: 'https://gitlab.com/api/v4',
+  },
 };
+
+export interface IntegrationEndpointSpec {
+  /** Well-known public HTTPS API base used when the user does not supply one. */
+  defaultApiBaseUrl?: string;
+  /** Account/store/site-specific endpoint: the user must supply an HTTPS base URL. */
+  requiresBaseUrl?: boolean;
+  /** Short hint shown to users when a base URL is needed. */
+  baseUrlHint?: string;
+}
+
+/**
+ * Endpoint metadata for built-in integrations whose API base is not already
+ * described by OAUTH_PROVIDER_SPECS (mainly API-key providers), plus the
+ * account-specific providers that require the user to supply a base URL.
+ */
+export const INTEGRATION_ENDPOINT_SPECS: Record<
+  string,
+  IntegrationEndpointSpec
+> = {
+  // API-key providers with well-known public API bases
+  telegram: { defaultApiBaseUrl: 'https://api.telegram.org' },
+  twilio: { defaultApiBaseUrl: 'https://api.twilio.com/2010-04-01' },
+  sendgrid: { defaultApiBaseUrl: 'https://api.sendgrid.com/v3' },
+  trello: { defaultApiBaseUrl: 'https://api.trello.com/1' },
+  paystack: { defaultApiBaseUrl: 'https://api.paystack.co' },
+  render: { defaultApiBaseUrl: 'https://api.render.com/v1' },
+  cloudflare: { defaultApiBaseUrl: 'https://api.cloudflare.com/client/v4' },
+  firebase: { defaultApiBaseUrl: 'https://firebase.googleapis.com/v1beta1' },
+  vercel: { defaultApiBaseUrl: 'https://api.vercel.com' },
+  supabase: { defaultApiBaseUrl: 'https://api.supabase.com/v1' },
+  // Account / store / site-specific endpoints
+  shopify: {
+    requiresBaseUrl: true,
+    baseUrlHint: 'https://your-store.myshopify.com/admin/api',
+  },
+  woocommerce: {
+    requiresBaseUrl: true,
+    baseUrlHint: 'https://your-store.example/wp-json/wc/v3',
+  },
+  mailchimp: {
+    requiresBaseUrl: true,
+    baseUrlHint: 'https://usX.api.mailchimp.com/3.0',
+  },
+  salesforce: {
+    requiresBaseUrl: true,
+    baseUrlHint: 'https://your-domain.my.salesforce.com/services/data/v60.0',
+  },
+  'zapier-webhooks': {
+    requiresBaseUrl: true,
+    baseUrlHint: 'https://hooks.zapier.com/hooks/catch/...',
+  },
+  'custom-api': {
+    requiresBaseUrl: true,
+    baseUrlHint: 'https://api.example.com',
+  },
+  'mcp-server': {
+    requiresBaseUrl: true,
+    baseUrlHint: 'https://mcp.example.com/mcp',
+  },
+};
+
+/** Default public HTTPS API base for a built-in integration, if well-known. */
+export function getDefaultApiBaseUrl(slug: string): string | undefined {
+  return (
+    OAUTH_PROVIDER_SPECS[slug]?.defaultApiBaseUrl ??
+    INTEGRATION_ENDPOINT_SPECS[slug]?.defaultApiBaseUrl
+  );
+}
+
+/** Whether connecting this integration requires the user to supply a base URL. */
+export function integrationRequiresBaseUrl(slug: string): boolean {
+  return INTEGRATION_ENDPOINT_SPECS[slug]?.requiresBaseUrl === true;
+}
 
 function isPrivateOrReservedIpv4(host: string): boolean {
   const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -311,6 +617,11 @@ export class MkulimaIntegrationService {
           required_oauth_env: spec
             ? [spec.clientIdEnv, spec.clientSecretEnv]
             : [],
+          default_api_base_url: getDefaultApiBaseUrl(row.slug) ?? null,
+          requires_base_url: integrationRequiresBaseUrl(row.slug),
+          base_url_hint:
+            INTEGRATION_ENDPOINT_SPECS[row.slug]?.baseUrlHint ?? null,
+          supports_api_key: true,
         };
       }),
     };
@@ -409,15 +720,19 @@ export class MkulimaIntegrationService {
       };
     }
 
-    // OAuth 2.0 or direct API-key fallback for OAuth integrations
+    // OAuth 2.0 or direct API-key/token fallback for any built-in integration
     const rawDirectToken = (input.access_token || input.api_key || '').trim();
+    if (integration.auth_type === 'api_key' && !rawDirectToken) {
+      throw new BadRequestException(
+        `api_key or access_token is required for ${integration.name}`,
+      );
+    }
     if (rawDirectToken) {
-      const spec = OAUTH_PROVIDER_SPECS[integration.slug];
-      const baseUrl = input.base_url
-        ? validateExternalHttpsUrl(input.base_url)
-            .toString()
-            .replace(/\/+$/, '')
-        : spec?.defaultApiBaseUrl || null;
+      const baseUrl = this.resolveConnectionBaseUrl(
+        integration.slug,
+        integration.name,
+        input.base_url,
+      );
 
       const connection = await this.prisma.mk_user_connections.create({
         data: {
@@ -488,6 +803,11 @@ export class MkulimaIntegrationService {
     }
 
     const clientId = (this.config.get<string>(spec.clientIdEnv) || '').trim();
+    const oauthBaseUrl = this.resolveConnectionBaseUrl(
+      integration.slug,
+      integration.name,
+      input.base_url,
+    );
     const redirectUri =
       input.redirect_uri?.trim() ||
       this.config.get<string>('MKULIMA_OAUTH_REDIRECT_URI') ||
@@ -499,7 +819,7 @@ export class MkulimaIntegrationService {
         integration_id: integration.id,
         display_name: displayName,
         status: 'pending_oauth',
-        base_url: spec.defaultApiBaseUrl || null,
+        base_url: oauthBaseUrl,
         metadata_json: (input.metadata ?? {}) as Prisma.InputJsonValue,
       },
     });
@@ -667,6 +987,31 @@ export class MkulimaIntegrationService {
         has_credentials: true,
       },
     };
+  }
+
+  /**
+   * Resolves the HTTPS API base for a connection: a user-supplied URL (validated
+   * against SSRF) wins, otherwise the provider's well-known default. Providers
+   * with account/store-specific endpoints must receive a base URL.
+   */
+  private resolveConnectionBaseUrl(
+    slug: string,
+    name: string,
+    supplied?: string,
+  ): string | null {
+    const trimmed = (supplied ?? '').trim();
+    if (trimmed) {
+      return validateExternalHttpsUrl(trimmed).toString().replace(/\/+$/, '');
+    }
+    const fallback = getDefaultApiBaseUrl(slug);
+    if (fallback) return fallback;
+    if (integrationRequiresBaseUrl(slug)) {
+      const hint = INTEGRATION_ENDPOINT_SPECS[slug]?.baseUrlHint;
+      throw new BadRequestException(
+        `base_url is required for ${name}${hint ? ` (e.g. ${hint})` : ''}`,
+      );
+    }
+    return null;
   }
 
   async listConnections(userId: string) {
