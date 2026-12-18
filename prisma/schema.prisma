@@ -3575,3 +3575,133 @@ model mk_voice_sessions {
   @@index([status, updated_at], map: "mk_voice_sessions_status_updated_idx")
   @@index([conversation_id], map: "mk_voice_sessions_conv_idx")
 }
+
+/// Mkulima AI Phase 4: App Builder projects (websites, PWAs, dashboards, tools, API apps).
+model mk_projects {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id         String   @db.Uuid
+  name            String   @db.VarChar(160)
+  slug            String   @db.VarChar(160)
+  /// website | pwa | dashboard | ecommerce | booking | form | business_tool | internal_system | api_app
+  project_type    String   @default("website") @db.VarChar(32)
+  description     String?
+  /// draft | preview_ready | deployed | archived
+  status          String   @default("draft") @db.VarChar(24)
+  preview_url     String?
+  deploy_url      String?
+  platform_notice String   @default("Web preview only — not a published native mobile app. Native iOS/Android publishing requires a separate build and app-store submission workflow.")
+  current_version Int      @default(1)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([user_id, slug], map: "mk_projects_user_slug_key")
+  @@index([user_id, updated_at(sort: Desc)], map: "mk_projects_user_updated_idx")
+}
+
+/// Mkulima AI Phase 4: Project source files stored safely in PostgreSQL (no user-controlled filesystem paths).
+model mk_project_files {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  project_id String   @db.Uuid
+  file_path  String   @db.VarChar(255)
+  language   String   @default("text") @db.VarChar(32)
+  content    String
+  version    Int      @default(1)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([project_id, file_path], map: "mk_project_files_project_path_key")
+  @@index([project_id], map: "mk_project_files_project_idx")
+}
+
+/// Mkulima AI Phase 4: Immutable revision snapshots for App Builder history & rollback.
+model mk_project_revisions {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  project_id          String   @db.Uuid
+  version             Int
+  prompt              String?
+  summary             String   @db.VarChar(500)
+  files_snapshot_json Json
+  reservation_id      String?  @db.Uuid
+  billing_record_id   String?  @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([project_id, version], map: "mk_project_revisions_project_version_key")
+  @@index([project_id, created_at(sort: Desc)], map: "mk_project_revisions_project_created_idx")
+}
+
+/// Mkulima AI Phase 4: Connect Apps catalog of supported external services, custom APIs, and MCP servers.
+model mk_integrations {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug                   String   @unique @db.VarChar(64)
+  name                   String   @db.VarChar(120)
+  category               String   @db.VarChar(64)
+  /// oauth2 | api_key | custom_api | mcp
+  auth_type              String   @db.VarChar(24)
+  description            String   @db.VarChar(500)
+  icon                   String   @default("extension") @db.VarChar(64)
+  scopes_json            Json     @default("[]")
+  sensitive_actions_json Json     @default("[]")
+  is_enabled             Boolean  @default(true)
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([is_enabled, category], map: "mk_integrations_enabled_cat_idx")
+}
+
+/// Mkulima AI Phase 4: User-owned external app connections.
+model mk_user_connections {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id        String   @db.Uuid
+  integration_id String   @db.Uuid
+  display_name   String   @db.VarChar(160)
+  /// connected | pending_oauth | revoked | error
+  status         String   @default("connected") @db.VarChar(24)
+  base_url       String?  @db.VarChar(512)
+  metadata_json  Json?
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, status], map: "mk_user_connections_user_status_idx")
+  @@index([user_id, integration_id], map: "mk_user_connections_user_integration_idx")
+}
+
+/// Mkulima AI Phase 4: AES-256-GCM encrypted OAuth tokens & API keys (never returned to client or LLM).
+model mk_oauth_tokens {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  connection_id           String    @unique @db.Uuid
+  encrypted_access_token  String?
+  encrypted_refresh_token String?
+  encrypted_api_key       String?
+  token_type              String    @default("Bearer") @db.VarChar(32)
+  scopes_json             Json      @default("[]")
+  expires_at              DateTime? @db.Timestamptz(6)
+  updated_at              DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+}
+
+/// Mkulima AI Phase 4: Granular per-connection action permissions & confirmation requirements.
+model mk_tool_permissions {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  connection_id         String   @db.Uuid
+  action_key            String   @db.VarChar(100)
+  allowed               Boolean  @default(true)
+  requires_confirmation Boolean  @default(false)
+  updated_at            DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([connection_id, action_key], map: "mk_tool_permissions_conn_action_key")
+  @@index([connection_id], map: "mk_tool_permissions_conn_idx")
+}
+
+/// Mkulima AI Phase 4: Immutable audit log of every external integration tool call attempt.
+model mk_tool_logs {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id          String   @db.Uuid
+  connection_id    String   @db.Uuid
+  action_key       String   @db.VarChar(100)
+  /// allowed | confirmation_required | denied | succeeded | failed
+  status           String   @db.VarChar(32)
+  request_summary  String?
+  response_summary String?
+  error_message    String?
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_tool_logs_user_created_idx")
+  @@index([connection_id, created_at(sort: Desc)], map: "mk_tool_logs_conn_created_idx")
+}
