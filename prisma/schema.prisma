@@ -3404,3 +3404,102 @@ model mk_billing_records {
   @@index([settlement_status], map: "mk_billing_records_status_idx")
   @@index([wallet_transaction_id], map: "mk_billing_records_tx_idx")
 }
+
+/// Mkulima AI Phase 2: built-in (15) and user-owned custom agents.
+model mk_agents {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug                String    @db.VarChar(64)
+  name                String    @db.VarChar(120)
+  description         String    @db.VarChar(500)
+  icon                String    @default("smart_toy") @db.VarChar(64)
+  system_instructions String
+  supported_tools     Json      @default("[]")
+  permissions         Json      @default("[]")
+  model_config        Json      @default("{}")
+  is_built_in         Boolean   @default(false)
+  owner_user_id       String?   @db.Uuid
+  is_available        Boolean   @default(true)
+  usage_count         Int       @default(0)
+  last_used_at        DateTime? @db.Timestamptz(6)
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([is_built_in, is_available], map: "mk_agents_builtin_avail_idx")
+  @@index([owner_user_id, is_available], map: "mk_agents_owner_avail_idx")
+  @@index([slug], map: "mk_agents_slug_idx")
+}
+
+/// Mkulima AI Phase 2: @agent mentions attached to chat messages.
+model mk_chat_mentions {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversation_id String   @db.Uuid
+  message_id      String   @db.Uuid
+  user_id         String   @db.Uuid
+  agent_id        String   @db.Uuid
+  agent_slug      String   @db.VarChar(64)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([conversation_id, created_at], map: "mk_chat_mentions_conv_created_idx")
+  @@index([message_id], map: "mk_chat_mentions_message_idx")
+  @@index([agent_id], map: "mk_chat_mentions_agent_idx")
+}
+
+/// Mkulima AI Phase 2: independent continuous-chat & multi-agent tasks (PostgreSQL = source of truth).
+model mk_chat_tasks {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversation_id   String    @db.Uuid
+  user_id           String    @db.Uuid
+  parent_message_id String?   @db.Uuid
+  result_message_id String?   @db.Uuid
+  agent_id          String?   @db.Uuid
+  agent_slug        String?   @db.VarChar(64)
+  agent_name        String?   @db.VarChar(120)
+  /// new_task | task_update | question_about_task | cancellation_request | agent_specific_instruction | continuation_request
+  classification    String    @default("new_task") @db.VarChar(40)
+  /// queued | running | completed | failed | canceled
+  status            String    @default("queued") @db.VarChar(24)
+  progress          Int       @default(0)
+  status_message    String?   @db.VarChar(255)
+  prompt            String
+  context_snapshot  Json?
+  result_content    String?
+  error_message     String?
+  reservation_id    String?   @db.Uuid
+  billing_record_id String?   @db.Uuid
+  idempotency_key   String    @unique @db.VarChar(128)
+  event_channel     String    @db.VarChar(128)
+  retry_count       Int       @default(0)
+  started_at        DateTime? @db.Timestamptz(6)
+  completed_at      DateTime? @db.Timestamptz(6)
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_chat_tasks_user_created_idx")
+  @@index([conversation_id, status], map: "mk_chat_tasks_conv_status_idx")
+  @@index([status, updated_at], map: "mk_chat_tasks_status_updated_idx")
+}
+
+/// Mkulima AI Phase 2: execution attempt records for each agent task (supports safe retry).
+model mk_agent_runs {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  task_id           String    @db.Uuid
+  agent_id          String    @db.Uuid
+  user_id           String    @db.Uuid
+  conversation_id   String    @db.Uuid
+  attempt           Int       @default(1)
+  /// queued | running | completed | failed | canceled
+  status            String    @default("queued") @db.VarChar(24)
+  model             String    @db.VarChar(100)
+  prompt_tokens     Int       @default(0)
+  completion_tokens Int       @default(0)
+  reservation_id    String?   @db.Uuid
+  billing_record_id String?   @db.Uuid
+  error_message     String?
+  started_at        DateTime? @db.Timestamptz(6)
+  completed_at      DateTime? @db.Timestamptz(6)
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([task_id, attempt], map: "mk_agent_runs_task_attempt_idx")
+  @@index([agent_id, created_at(sort: Desc)], map: "mk_agent_runs_agent_created_idx")
+  @@index([user_id, created_at(sort: Desc)], map: "mk_agent_runs_user_created_idx")
+}
