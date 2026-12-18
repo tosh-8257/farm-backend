@@ -3812,3 +3812,77 @@ model mk_computer_audit_logs {
   @@index([computer_id, created_at(sort: Desc)], map: "mk_computer_audit_comp_created_idx")
   @@index([user_id, created_at(sort: Desc)], map: "mk_computer_audit_user_created_idx")
 }
+
+/// Mkulima AI Phase 6: user-owned scheduled, event-triggered, webhook, and manual automations.
+model mk_automations {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id               String    @db.Uuid
+  agent_id              String?   @db.Uuid
+  name                  String    @db.VarChar(140)
+  description           String?   @db.VarChar(500)
+  /// schedule | event | webhook | manual
+  trigger_type          String    @default("schedule") @db.VarChar(24)
+  cron_expression       String?   @db.VarChar(100)
+  timezone              String    @default("Africa/Nairobi") @db.VarChar(64)
+  event_type            String?   @db.VarChar(80)
+  prompt                String
+  /// active | paused | paused_low_balance | disabled
+  status                String    @default("active") @db.VarChar(32)
+  max_cost_per_run_farm Decimal?  @db.Decimal(30, 8)
+  last_run_at           DateTime? @db.Timestamptz(6)
+  next_run_at           DateTime? @db.Timestamptz(6)
+  failure_count         Int       @default(0)
+  pause_reason          String?   @db.VarChar(255)
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_automations_user_created_idx")
+  @@index([status, next_run_at], map: "mk_automations_status_next_idx")
+  @@index([trigger_type, event_type, status], map: "mk_automations_trigger_event_idx")
+}
+
+/// Mkulima AI Phase 6: execution history for automations (strictly prepaid via FARM Wallet).
+model mk_automation_runs {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  automation_id        String    @db.Uuid
+  user_id              String    @db.Uuid
+  idempotency_key      String?   @unique @db.VarChar(128)
+  /// queued | running | completed | failed | skipped_insufficient_funds | cancelled
+  status               String    @default("queued") @db.VarChar(32)
+  /// schedule | event | webhook | manual
+  trigger_source       String    @default("manual") @db.VarChar(32)
+  trigger_payload_json Json?
+  output_summary       String?
+  error_message        String?   @db.VarChar(500)
+  reservation_id       String?   @db.Uuid
+  customer_charge_farm Decimal   @default(0) @db.Decimal(30, 8)
+  billing_record_id    String?   @db.Uuid
+  started_at           DateTime? @db.Timestamptz(6)
+  completed_at         DateTime? @db.Timestamptz(6)
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([automation_id, created_at(sort: Desc)], map: "mk_automation_runs_auto_created_idx")
+  @@index([user_id, created_at(sort: Desc)], map: "mk_automation_runs_user_created_idx")
+  @@index([status, created_at(sort: Desc)], map: "mk_automation_runs_status_created_idx")
+}
+
+/// Mkulima AI Phase 6: operational, billing, automation, and security alerts for Admin Dashboard.
+model mk_system_alerts {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// info | warning | critical
+  severity        String    @default("warning") @db.VarChar(20)
+  /// billing | provider | computer | automation | security | scaling
+  category        String    @default("automation") @db.VarChar(32)
+  title           String    @db.VarChar(180)
+  message         String
+  metadata_json   Json?
+  acknowledged_by String?   @db.Uuid
+  acknowledged_at DateTime? @db.Timestamptz(6)
+  resolved_by     String?   @db.Uuid
+  resolved_at     DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([resolved_at, created_at(sort: Desc)], map: "mk_system_alerts_resolved_created_idx")
+  @@index([severity, created_at(sort: Desc)], map: "mk_system_alerts_severity_created_idx")
+  @@index([category, created_at(sort: Desc)], map: "mk_system_alerts_category_created_idx")
+}
