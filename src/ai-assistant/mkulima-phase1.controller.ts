@@ -1,5 +1,6 @@
 import {
   Body,
+  Optional,
   Controller,
   Delete,
   Get,
@@ -21,6 +22,8 @@ import { MkulimaChatService } from './mkulima-chat.service';
 import { MkulimaBillingService } from './mkulima-billing.service';
 import type { SpendingLimitsDto } from './mkulima-billing.service';
 import { AiProvider } from './ai-provider';
+import { extractMentionHandles } from './mkulima-agents.service';
+import { MkulimaTasksService } from './mkulima-tasks.service';
 
 /**
  * Minimal request shape used here. Declared locally (not imported from
@@ -60,6 +63,7 @@ export class MkulimaPhase1Controller {
     private readonly chatSvc: MkulimaChatService,
     private readonly billing: MkulimaBillingService,
     private readonly provider: AiProvider,
+    @Optional() private readonly tasksSvc?: MkulimaTasksService,
   ) {}
 
   // ---------- Unified Chat (SSE Streaming & JSON) ----------
@@ -80,12 +84,46 @@ export class MkulimaPhase1Controller {
       stream?: boolean;
       model?: string;
       language?: string;
+      mentioned_agent_ids?: string[];
+      mentioned_handles?: string[];
+      background?: boolean;
+      auto_select_agent?: boolean;
+      target_task_id?: string;
     },
   ) {
     const userId = uid(req);
     const wantsStream =
       body?.stream === true ||
       (req.headers.accept ?? '').includes('text/event-stream');
+
+    const hasMentions =
+      (Array.isArray(body?.mentioned_agent_ids) &&
+        body.mentioned_agent_ids.length > 0) ||
+      (Array.isArray(body?.mentioned_handles) &&
+        body.mentioned_handles.length > 0) ||
+      extractMentionHandles(body?.message ?? '').length > 0;
+
+    let hasActiveTasks = false;
+    if (this.tasksSvc && body?.conversation_id) {
+      hasActiveTasks =
+        (await this.tasksSvc.getActiveTasksCount(
+          userId,
+          body.conversation_id,
+        )) > 0;
+    }
+
+    const usePhase2Orchestrator =
+      Boolean(this.tasksSvc) &&
+      (hasMentions ||
+        body?.background === true ||
+        body?.auto_select_agent === true ||
+        Boolean(body?.target_task_id) ||
+        hasActiveTasks);
+
+    if (usePhase2Orchestrator && this.tasksSvc) {
+      const result = await this.tasksSvc.orchestrateChat(userId, body);
+      return res.status(200).json({ success: true, data: result });
+    }
 
     if (!wantsStream) {
       const result = await this.chatSvc.chat(userId, body);
