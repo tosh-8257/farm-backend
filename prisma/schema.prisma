@@ -3503,3 +3503,75 @@ model mk_agent_runs {
   @@index([agent_id, created_at(sort: Desc)], map: "mk_agent_runs_agent_created_idx")
   @@index([user_id, created_at(sort: Desc)], map: "mk_agent_runs_user_created_idx")
 }
+
+/// Mkulima AI Phase 3: user-isolated uploaded & generated workspace files.
+model mk_files {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id         String   @db.Uuid
+  conversation_id String?  @db.Uuid
+  filename        String   @db.VarChar(255)
+  mime_type       String   @db.VarChar(120)
+  size_bytes      Int
+  storage_key     String   @unique @db.VarChar(512)
+  sha256          String   @db.VarChar(64)
+  extracted_text  String?
+  /// clean | rejected | pending
+  scan_status     String   @default("clean") @db.VarChar(32)
+  metadata        Json?
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_files_user_created_idx")
+  @@index([conversation_id], map: "mk_files_conv_idx")
+}
+
+/// Mkulima AI Phase 3: persistent image & video generation jobs.
+model mk_generations {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id           String   @db.Uuid
+  conversation_id   String?  @db.Uuid
+  task_id           String?  @db.Uuid
+  /// image | video
+  media_type        String   @db.VarChar(16)
+  provider          String   @db.VarChar(50)
+  model             String   @db.VarChar(100)
+  provider_job_id   String?  @db.VarChar(180)
+  prompt            String
+  /// queued | processing | completed | failed | canceled
+  status            String   @default("queued") @db.VarChar(24)
+  output_url        String?
+  file_id           String?  @db.Uuid
+  reservation_id    String?  @db.Uuid
+  billing_record_id String?  @db.Uuid
+  error_message     String?
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_generations_user_created_idx")
+  @@index([status, updated_at], map: "mk_generations_status_updated_idx")
+  @@index([provider_job_id], map: "mk_generations_provider_job_idx")
+}
+
+/// Mkulima AI Phase 3: Call Mkulima real-time voice sessions with prepaid monitoring.
+model mk_voice_sessions {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id               String    @db.Uuid
+  conversation_id       String?   @db.Uuid
+  provider              String    @db.VarChar(50)
+  model                 String    @db.VarChar(100)
+  /// active | paused_low_balance | ended | failed
+  status                String    @default("active") @db.VarChar(24)
+  started_at            DateTime  @default(now()) @db.Timestamptz(6)
+  ended_at              DateTime? @db.Timestamptz(6)
+  duration_seconds      Int       @default(0)
+  reservation_id        String?   @db.Uuid
+  allocated_limit_minor BigInt    @default(0)
+  settled_minor         BigInt    @default(0)
+  warning_sent          Boolean   @default(false)
+  transcript_json       Json?
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)], map: "mk_voice_sessions_user_created_idx")
+  @@index([status, updated_at], map: "mk_voice_sessions_status_updated_idx")
+  @@index([conversation_id], map: "mk_voice_sessions_conv_idx")
+}

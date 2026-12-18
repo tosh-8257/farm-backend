@@ -337,9 +337,12 @@ export class MkulimaBillingService {
     if (this.canPrice(model, kind)) return true;
     if (kind === 'chat') {
       const resolved = await this.resolveModelPrice(model, provider);
-      return !!resolved;
+      if (resolved) return true;
+      const unitResolved = await this.resolveProviderUnitPrice(provider, model);
+      return !!unitResolved;
     }
-    return false;
+    const unitVoice = await this.resolveProviderUnitPrice(provider, model);
+    return !!unitVoice;
   }
 
   /**
@@ -1834,5 +1837,440 @@ export class MkulimaBillingService {
       audio_seconds: n(agg._sum.audio_seconds),
       recent,
     };
+  }
+
+  /**
+   * Default USD unit pricing fallbacks for Phase 3 non-text providers.
+   * DB table `mk_provider_pricing` ALWAYS takes precedence when populated.
+   * Kept strictly separate from Grok text token pricing.
+   */
+  static readonly PHASE3_UNIT_PRICING_FALLBACK: Record<
+    string,
+    { unitCostUsd: number; serviceFeeRate: number }
+  > = {
+    'xai-image:grok-2-image': { unitCostUsd: 0.07, serviceFeeRate: 0.2 },
+    'xai-video:grok-imagine-video': { unitCostUsd: 0.5, serviceFeeRate: 0.2 },
+    'xai-voice-realtime:grok-voice-realtime': {
+      unitCostUsd: 0.05,
+      serviceFeeRate: 0.2,
+    },
+    'xai-search:grok-live-search': { unitCostUsd: 0.005, serviceFeeRate: 0.2 },
+  };
+
+  /**
+   * Resolve separate per-unit pricing for non-text Phase 3 providers
+   * (image, video, realtime voice, live search) from `mk_provider_pricing`.
+   */
+  async resolveProviderUnitPrice(
+    provider: string,
+    model: string,
+  ): Promise<{
+    unitCostUsd: number;
+    serviceFeeRate: number;
+    source: 'db_pricing' | 'price_table';
+  } | null> {
+    const resolved = await this.resolveModelPrice(model, provider);
+    if (resolved) {
+      const unitCost =
+        resolved.price.output > 0
+          ? resolved.price.output
+          : resolved.price.input;
+      return {
+        unitCostUsd: unitCost,
+        serviceFeeRate: resolved.serviceFeeRate,
+        source: resolved.source,
+      };
+    }
+    const fallback =
+      MkulimaBillingService.PHASE3_UNIT_PRICING_FALLBACK[
+        `${provider}:${model}`
+      ];
+    if (fallback) {
+      return { ...fallback, source: 'price_table' };
+    }
+    return null;
+  }
+
+  /**
+   * Settle a prepaid reservation using a direct USD provider cost (image, video,
+   * realtime voice, live search). Uses the exact same atomic FARM Wallet ledger
+   * settlement, unused-fund release, idempotency, and "Mkulima Usage Fees"
+   * customer-facing description while preserving internal provider/model separation.
+   */
+  async settleDirectCostReservation(input: {
+    reservationId: string;
+    userId: string;
+    provider: string;
+    model: string;
+    costUsd: number;
+    serviceFeeRate?: number;
+    costSource?: UsageCost['source'];
+    conversationId?: string | null;
+    taskId?: string | null;
+    reconciliationDetails?: Record<string, unknown>;
+  }): Promise<SettlementResult> {
+    const costUsd = Math.max(0, Number(input.costUsd ?? 0));
+    const unitInfo = await this.resolveProviderUnitPrice(
+      input.provider,
+      input.model,
+    );
+    const feeRate =
+      input.serviceFeeRate ?? unitInfo?.serviceFeeRate ?? GROK_SERVICE_FEE_RATE;
+    const costSource: UsageCost['source'] =
+      input.costSource ?? unitInfo?.source ?? 'db_pricing';
+    const q = await this.quote(costUsd, feeRate);
+
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const txAny = tx as unknown as {
+        mk_wallet_reservations: {
+          findUnique: (a: unknown) => Promise<Record<string, unknown> | null>;
+          updateMany: (a: unknown) => Promise<{ count: number }>;
+          update: (a: unknown) => Promise<Record<string, unknown>>;
+        };
+        mk_billing_records: {
+          findUnique: (a: unknown) => Promise<Record<string, unknown> | null>;
+          create: (a: unknown) => Promise<Record<string, unknown>>;
+        };
+        wallets: Prisma.TransactionClient['wallets'];
+        transactions: Prisma.TransactionClient['transactions'];
+        ledger_entries: Prisma.TransactionClient['ledger_entries'];
+        users: Prisma.TransactionClient['users'];
+        $executeRaw?: (
+          strings: TemplateStringsArray,
+          ...values: unknown[]
+        ) => Promise<number>;
+      };
+
+      const res = await txAny.mk_wallet_reservations.findUnique({
+        where: { id: input.reservationId },
+      });
+      if (!res) {
+        throw new NotFoundException('Wallet reservation not found');
+      }
+      if (String(res.user_id) !== input.userId) {
+        throw new ForbiddenException('Reservation does not belong to user');
+      }
+
+      if (res.status === 'settled') {
+        const existingRec = await txAny.mk_billing_records.findUnique({
+          where: { reservation_id: input.reservationId },
+        });
+        if (existingRec) {
+          return {
+            record: existingRec,
+            customer_receipt: toCustomerBillingItem(existingRec),
+            already_settled: true,
+          };
+        }
+      }
+
+      const now = new Date();
+      const claimed = await txAny.mk_wallet_reservations.updateMany({
+        where: { id: input.reservationId, status: 'reserved' },
+        data: { status: 'settled', settled_at: now, updated_at: now },
+      });
+      if (claimed.count !== 1) {
+        const existingRec = await txAny.mk_billing_records.findUnique({
+          where: { reservation_id: input.reservationId },
+        });
+        if (existingRec) {
+          return {
+            record: existingRec,
+            customer_receipt: toCustomerBillingItem(existingRec),
+            already_settled: true,
+          };
+        }
+        throw new ConflictException(
+          `Reservation ${input.reservationId} cannot be settled (status: ${String(res.status)})`,
+        );
+      }
+
+      const reservedFarm = round8(Number(res.reserved_farm));
+      const fullChargeFarm = round8(q.charge_farm);
+      const settledFarm = round8(Math.min(reservedFarm, fullChargeFarm));
+      const releasedFarm = round8(Math.max(0, reservedFarm - settledFarm));
+      const overrunFarm = round8(Math.max(0, fullChargeFarm - reservedFarm));
+
+      const serviceFeeFarm =
+        overrunFarm > 0
+          ? round8((settledFarm * feeRate) / (1 + feeRate))
+          : q.margin_farm;
+      const providerCostSettledFarm = round8(settledFarm - serviceFeeFarm);
+
+      const wallet = await txAny.wallets.findFirst({
+        where: { id: String(res.wallet_id) },
+      });
+      const platform = await this.platformWallet(txAny);
+      const balBefore = Number(wallet?.balance ?? 0);
+
+      if (wallet) {
+        if (typeof txAny.$executeRaw === 'function') {
+          await txAny.$executeRaw`
+            UPDATE wallets
+            SET balance = GREATEST(0, COALESCE(balance, 0) - ${settledFarm}),
+                locked_balance = GREATEST(0, COALESCE(locked_balance, 0) - ${reservedFarm}),
+                updated_at = NOW()
+            WHERE id = ${wallet.id}::uuid
+          `;
+        } else {
+          await txAny.wallets.update({
+            where: { id: wallet.id },
+            data: {
+              balance: { decrement: settledFarm },
+              locked_balance: { decrement: reservedFarm },
+              updated_at: now,
+            },
+          });
+        }
+      }
+
+      const receiptNumber = `MKU-${this.dayKey(now)}-${randomUUID().slice(0, 8).toUpperCase()}`;
+      const txRef = `MKU-TX-${randomUUID().replace(/-/g, '').slice(0, 20).toUpperCase()}`;
+      let walletTxId: string | null = null;
+
+      if (settledFarm > 0 && wallet && platform) {
+        const pb = Number(platform.balance ?? 0);
+        await txAny.wallets.update({
+          where: { id: platform.id },
+          data: { balance: { increment: settledFarm }, updated_at: now },
+        });
+
+        const txRow = await txAny.transactions.create({
+          data: {
+            transaction_reference: txRef,
+            sender_wallet_id: wallet.id,
+            receiver_wallet_id: platform.id,
+            transaction_type: 'mkulima_usage',
+            status: 'completed',
+            amount: settledFarm,
+            fee: serviceFeeFarm,
+            net_amount: providerCostSettledFarm,
+            currency: 'FARM',
+            description: CUSTOMER_BILLING_DESCRIPTION,
+            metadata: {
+              kind: 'mkulima_usage',
+              receipt_number: receiptNumber,
+              reservation_id: input.reservationId,
+            },
+            processed_at: now,
+          },
+        });
+        walletTxId = txRow.id;
+
+        await txAny.ledger_entries.create({
+          data: {
+            transaction_id: txRow.id,
+            wallet_id: wallet.id,
+            entry_type: 'debit',
+            amount: settledFarm,
+            balance_before: balBefore,
+            balance_after: round8(Math.max(0, balBefore - settledFarm)),
+            description: CUSTOMER_BILLING_DESCRIPTION,
+          },
+        });
+        await txAny.ledger_entries.create({
+          data: {
+            transaction_id: txRow.id,
+            wallet_id: platform.id,
+            entry_type: 'credit',
+            amount: settledFarm,
+            balance_before: pb,
+            balance_after: round8(pb + settledFarm),
+            description: CUSTOMER_BILLING_DESCRIPTION,
+            category: 'mkulima_usage',
+          },
+        });
+      }
+
+      await txAny.mk_wallet_reservations.update({
+        where: { id: input.reservationId },
+        data: {
+          settled_farm: settledFarm,
+          released_farm: releasedFarm,
+          updated_at: now,
+        },
+      });
+
+      const record = await txAny.mk_billing_records.create({
+        data: {
+          receipt_number: receiptNumber,
+          user_id: input.userId,
+          conversation_id:
+            input.conversationId ??
+            (res.conversation_id ? asStr(res.conversation_id) : null),
+          task_id: input.taskId ?? (res.task_id ? asStr(res.task_id) : null),
+          reservation_id: input.reservationId,
+          wallet_transaction_id: walletTxId,
+          transaction_ref: walletTxId ? txRef : null,
+          provider: input.provider,
+          model: input.model,
+          prompt_tokens: 0,
+          cached_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          cost_source: costSource,
+          provider_cost_usd: costUsd,
+          usd_kes_rate: q.usd_kes_rate,
+          provider_cost_farm: q.cost_farm,
+          service_fee_rate: feeRate,
+          service_fee_farm: serviceFeeFarm,
+          final_charge_farm: settledFarm,
+          customer_description: CUSTOMER_BILLING_DESCRIPTION,
+          settlement_status: 'settled',
+          refund_status: 'none',
+          refunded_farm: 0,
+          reconciliation_details: {
+            reserved_farm: reservedFarm,
+            released_farm: releasedFarm,
+            overrun_farm: overrunFarm,
+            ...(input.reconciliationDetails ?? {}),
+          },
+        },
+      });
+
+      return {
+        record,
+        customer_receipt: toCustomerBillingItem(record),
+        already_settled: false,
+      };
+    });
+  }
+
+  /**
+   * Atomically extend an active reservation for continuous-usage operations
+   * such as Call Mkulima real-time voice sessions. Checks available wallet
+   * balance and spending limits; returns `extended: false` when funds cannot
+   * be secured so the caller can pause/end the session cleanly.
+   */
+  async extendReservation(input: {
+    reservationId: string;
+    userId: string;
+    additionalFarm: number;
+    extendTtlMs?: number;
+  }): Promise<{
+    extended: boolean;
+    reserved_farm: number;
+    available_balance_farm: number;
+    reason?: string;
+  }> {
+    const additional = round8(
+      Math.max(0.01, Number(input.additionalFarm ?? 0)),
+    );
+    const ttlMs = input.extendTtlMs ?? this.reservationTtlMs();
+
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const txAny = tx as unknown as {
+        mk_wallet_reservations: {
+          findUnique: (a: unknown) => Promise<Record<string, unknown> | null>;
+          update: (a: unknown) => Promise<Record<string, unknown>>;
+        };
+        mk_spending_limits: {
+          findUnique: (a: unknown) => Promise<{
+            per_operation_limit_farm: unknown;
+            daily_limit_farm: unknown;
+            monthly_limit_farm: unknown;
+          } | null>;
+        };
+        wallets: Prisma.TransactionClient['wallets'];
+        $executeRaw?: (
+          strings: TemplateStringsArray,
+          ...values: unknown[]
+        ) => Promise<number>;
+      };
+
+      const res = await txAny.mk_wallet_reservations.findUnique({
+        where: { id: input.reservationId },
+      });
+      if (
+        !res ||
+        String(res.user_id) !== input.userId ||
+        res.status !== 'reserved'
+      ) {
+        return {
+          extended: false,
+          reserved_farm: Number(res?.reserved_farm ?? 0),
+          available_balance_farm: 0,
+          reason: 'Reservation is no longer active.',
+        };
+      }
+
+      const wallet = await txAny.wallets.findFirst({
+        where: { id: String(res.wallet_id), is_active: true },
+      });
+      const currentReserved = round8(Number(res.reserved_farm));
+      const balance = round8(Number(wallet?.balance ?? 0));
+      const locked = round8(Number(wallet?.locked_balance ?? 0));
+      const available = round8(Math.max(0, balance - locked));
+
+      if (!wallet || wallet.is_frozen || available < additional) {
+        return {
+          extended: false,
+          reserved_farm: currentReserved,
+          available_balance_farm: available,
+          reason: LOW_BALANCE_MESSAGE,
+        };
+      }
+
+      const limits = await txAny.mk_spending_limits.findUnique({
+        where: { user_id: input.userId },
+      });
+      if (
+        limits?.per_operation_limit_farm !== null &&
+        limits?.per_operation_limit_farm !== undefined &&
+        currentReserved + additional > Number(limits.per_operation_limit_farm)
+      ) {
+        return {
+          extended: false,
+          reserved_farm: currentReserved,
+          available_balance_farm: available,
+          reason: 'Session reached your per-operation spending limit.',
+        };
+      }
+
+      const now = new Date();
+      if (typeof txAny.$executeRaw === 'function') {
+        const updatedRows = await txAny.$executeRaw`
+          UPDATE wallets
+          SET locked_balance = COALESCE(locked_balance, 0) + ${additional},
+              updated_at = NOW()
+          WHERE id = ${wallet.id}::uuid
+            AND is_active = true
+            AND COALESCE(is_frozen, false) = false
+            AND (COALESCE(balance, 0) - COALESCE(locked_balance, 0)) >= ${additional}
+        `;
+        if (!updatedRows) {
+          return {
+            extended: false,
+            reserved_farm: currentReserved,
+            available_balance_farm: available,
+            reason: LOW_BALANCE_MESSAGE,
+          };
+        }
+      } else {
+        await txAny.wallets.update({
+          where: { id: wallet.id },
+          data: {
+            locked_balance: { increment: additional },
+            updated_at: now,
+          },
+        });
+      }
+
+      const newReserved = round8(currentReserved + additional);
+      await txAny.mk_wallet_reservations.update({
+        where: { id: input.reservationId },
+        data: {
+          reserved_farm: newReserved,
+          expires_at: new Date(now.getTime() + ttlMs),
+          updated_at: now,
+        },
+      });
+
+      return {
+        extended: true,
+        reserved_farm: newReserved,
+        available_balance_farm: round8(Math.max(0, available - additional)),
+      };
+    });
   }
 }
