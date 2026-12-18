@@ -556,15 +556,17 @@ export class WebhookService {
       this.logger.log(
         `Paystack webhook queued ref=${reference}; scheduling in-process fallback`,
       );
-      setImmediate(async () => {
-        try {
-          await this.handlePaystackWebhookProcessing(payload);
-        } catch (directError) {
-          this.logger.error(
-            'In-process fallback processing failed for Paystack webhook',
-            directError,
-          );
-        }
+      setImmediate(() => {
+        void (async () => {
+          try {
+            await this.handlePaystackWebhookProcessing(payload);
+          } catch (directError) {
+            this.logger.error(
+              'In-process fallback processing failed for Paystack webhook',
+              directError,
+            );
+          }
+        })();
       });
     }
 
@@ -697,14 +699,7 @@ export class WebhookService {
       );
     }
 
-    const successWithdrawalEvents = [
-      'withdrawal.success',
-      'transfer.success',
-      'payout.success',
-    ];
-    const failureWithdrawalEvents = ['withdrawal.failed'];
     const isSuccessEvent = this.isIvorypaySuccessEvent(event, status);
-    const isFailureEvent = this.isIvorypayFailureEvent(event, status);
     // Amount validation (anti-fraud): verify webhook amount matches transaction amount
     if (isSuccessEvent) {
       try {
@@ -712,7 +707,6 @@ export class WebhookService {
           where: { transaction_reference: reference },
         });
         if (transaction) {
-          const metadata = (transaction.metadata as any) ?? {};
           const webhookAmount = Number(payload.data?.amount ?? payload.amount);
           // IvoryPay reports the hosted checkout's fiat amount in USD; FARM is
           // only the amount ultimately credited to the user's wallet.
@@ -854,15 +848,17 @@ export class WebhookService {
       this.logger.log(
         `Ivorypay webhook queued ref=${resolvedReference}; scheduling in-process fallback`,
       );
-      setImmediate(async () => {
-        try {
-          await this.handleIvorypayWebhookProcessing(payload);
-        } catch (directError) {
-          this.logger.error(
-            'In-process fallback processing failed for Ivorypay webhook',
-            directError,
-          );
-        }
+      setImmediate(() => {
+        void (async () => {
+          try {
+            await this.handleIvorypayWebhookProcessing(payload);
+          } catch (directError) {
+            this.logger.error(
+              'In-process fallback processing failed for Ivorypay webhook',
+              directError,
+            );
+          }
+        })();
       });
     }
 
@@ -1362,7 +1358,7 @@ export class WebhookService {
         },
       });
 
-      let deposit: any = null;
+      let deposit: any;
       if (transaction) {
         deposit = await this.prisma.deposit.findFirst({
           where: {
@@ -2535,7 +2531,6 @@ export class WebhookService {
       return false;
     }
 
-    const wallet = (result as any).wallet;
     const previousBalance = (result as any).previousBalance;
     const amount = (result as any).amount;
     const ledgerEntryId = (result as any).ledgerEntryId;
@@ -2668,7 +2663,7 @@ export class WebhookService {
     return true;
   }
 
-  private async failTransactionWithdrawal(transaction: any, reason?: string) {
+  private async failTransactionWithdrawal(transaction: any, _reason?: string) {
     // Reference validation: require valid transaction
     if (!transaction || !transaction.id) {
       throw new BadRequestException(
@@ -3512,15 +3507,6 @@ export class WebhookService {
         )
           .toString()
           .toLowerCase();
-        const expectedAmount = Number(transaction?.amount ?? 0);
-        const verifiedAmount = Number(
-          verifiedTransaction?.amount ??
-            verifiedTransaction?.data?.amount ??
-            verifiedTransaction?.amount_usd ??
-            verifiedTransaction?.amount_fiat ??
-            transaction?.amount ??
-            0,
-        );
 
         await this.prisma.$transaction(async (tx) => {
           const depositUpdate: any = {

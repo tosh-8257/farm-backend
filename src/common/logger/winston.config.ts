@@ -8,9 +8,21 @@ const devFormat = combine(
   timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
   errors({ stack: true }),
   printf(({ timestamp, level, message, context, stack, requestId }) => {
-    const ctx = context ? `[${context}]` : '';
-    const rid = requestId ? ` (req:${requestId})` : '';
-    return `${timestamp} ${level} ${ctx}${rid} ${message}${stack ? '\n' + stack : ''}`;
+    const toText = (v: unknown): string => {
+      if (typeof v === 'string') return v;
+      if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+      try {
+        return JSON.stringify(v);
+      } catch {
+        return '';
+      }
+    };
+    const ts = toText(timestamp);
+    const msg = toText(message);
+    const ctx = context ? `[${toText(context)}]` : '';
+    const rid = requestId ? ` (req:${toText(requestId)})` : '';
+    const stk = stack ? `\n${toText(stack)}` : '';
+    return `${ts} ${level} ${ctx}${rid} ${msg}${stk}`;
   }),
 );
 

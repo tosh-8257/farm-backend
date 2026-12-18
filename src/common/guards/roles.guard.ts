@@ -50,9 +50,11 @@ export class RolesGuard implements CanActivate {
     if (requiredRoles && requiredRoles.length > 0) {
       const role = String(user?.role || 'user').toLowerCase();
       const allowed = requiredRoles.map((item) => String(item).toLowerCase());
+      const adminRole = String(UserRole.ADMIN);
+      const superAdminRole = String(UserRole.SUPER_ADMIN);
       const privilegedRoleBypass =
-        (role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN) &&
-        !allowed.includes(UserRole.SUPER_ADMIN);
+        (role === adminRole || role === superAdminRole) &&
+        !allowed.includes(superAdminRole);
       if (!allowed.includes(role) && !privilegedRoleBypass) {
         throw new ForbiddenException('Insufficient role permissions');
       }
@@ -64,7 +66,10 @@ export class RolesGuard implements CanActivate {
     );
     if (requiredPermissions && requiredPermissions.length > 0) {
       const role = String(user?.role || 'user').toLowerCase();
-      if (role !== UserRole.ADMIN && role !== UserRole.SUPER_ADMIN) {
+      if (
+        role !== String(UserRole.ADMIN) &&
+        role !== String(UserRole.SUPER_ADMIN)
+      ) {
         const granted = await this.getEffectivePermissions(
           user,
           requiredPermissions,

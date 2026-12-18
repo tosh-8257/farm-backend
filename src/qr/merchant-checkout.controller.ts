@@ -240,7 +240,11 @@ export class MerchantCheckoutController {
     );
 
     const paymentData = initiation.data as Record<string, unknown>;
-    const reference = String(paymentData.reference ?? '');
+    const reference =
+      typeof paymentData.reference === 'string' ||
+      typeof paymentData.reference === 'number'
+        ? String(paymentData.reference)
+        : '';
     const paymentUrl =
       paymentData.payment_url ??
       paymentData.authorization_url ??

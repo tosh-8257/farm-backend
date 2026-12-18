@@ -428,7 +428,10 @@ export class QrPaymentsService {
           .map((value) => value.trim());
         const verified = await this.ivorypay.verifyTransaction(
           internalReference,
-          String(metadata.provider_ref ?? ''),
+          typeof metadata.provider_ref === 'string' ||
+            typeof metadata.provider_ref === 'number'
+            ? String(metadata.provider_ref)
+            : '',
           providerReferences,
         );
         const verifiedData = verified?.data ?? verified;
@@ -619,9 +622,10 @@ export class QrPaymentsService {
       const verifiedCurrency = verifiedPayment.pay_currency
         ?.toString()
         .toLowerCase();
-      const expectedCurrency = (metadata.crypto ?? metadata.pay_currency ?? '')
-        .toString()
-        .toLowerCase();
+      const rawExpectedCurrency = metadata.crypto ?? metadata.pay_currency;
+      const expectedCurrency = (
+        typeof rawExpectedCurrency === 'string' ? rawExpectedCurrency : ''
+      ).toLowerCase();
       const expectedUsd = Number(metadata.amount_usd);
       const verifiedUsd = Number(verifiedPayment.price_amount);
       if (

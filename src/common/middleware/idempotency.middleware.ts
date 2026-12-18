@@ -1,4 +1,4 @@
-﻿import { Injectable, NestMiddleware, Logger, Optional } from '@nestjs/common';
+import { Injectable, NestMiddleware, Logger, Optional } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { createHash } from 'crypto';
 import { RedisService } from '../redis/redis.service';
@@ -65,6 +65,7 @@ export class IdempotencyMiddleware implements NestMiddleware {
       return next();
     }
 
+    let released = false;
     const cleanup = async () => {
       try {
         const current = await client.get(key);
@@ -75,9 +76,14 @@ export class IdempotencyMiddleware implements NestMiddleware {
         this.logger.debug('Failed to release idempotency lock', e);
       }
     };
+    const releaseLock = () => {
+      if (released) return;
+      released = true;
+      void cleanup();
+    };
 
-    res.on('finish', cleanup);
-    res.on('close', cleanup);
+    res.on('finish', releaseLock);
+    res.on('close', releaseLock);
 
     return next();
   }
