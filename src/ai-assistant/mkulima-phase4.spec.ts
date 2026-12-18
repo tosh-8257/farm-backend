@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FieldEncryption } from '../common/encryption/field-encryption';
+import { PrismaService } from '../database/prisma.service';
 import {
   APP_BUILDER_PLATFORM_NOTICE,
   MkulimaAppBuilderService,
@@ -12,6 +13,9 @@ import {
 } from './mkulima-app-builder.service';
 import {
   MkulimaIntegrationService,
+  OAUTH_PROVIDER_SPECS,
+  getDefaultApiBaseUrl,
+  integrationRequiresBaseUrl,
   validateExternalHttpsUrl,
 } from './mkulima-integration.service';
 import { CUSTOMER_BILLING_DESCRIPTION } from './mkulima-billing.service';
@@ -317,8 +321,14 @@ describe('Mkulima Phase 4 — App Builder & Connect Apps', () => {
     ] as const;
 
     const integrationsMap = new Map<string, any>();
-    const connectionsMap = new Map<string, any>();
-    const tokensMap = new Map<string, any>();
+    const connectionsMap = new Map<
+      string,
+      { id: string; base_url: string | null; [key: string]: unknown }
+    >();
+    const tokensMap = new Map<
+      string,
+      { encrypted_api_key: string | null; [key: string]: unknown }
+    >();
     const permsMap = new Map<string, any>();
     const logsList: any[] = [];
     let seq = 1;
@@ -556,6 +566,328 @@ describe('Mkulima Phase 4 — App Builder & Connect Apps', () => {
       expect(disc.status).toBe('revoked');
       expect(disc.credentials_wiped).toBe(true);
       expect(tokensMap.get(connected.connection.id)).toBeUndefined();
+    });
+    describe('Expanded Connect Apps catalog (MKU-34)', () => {
+      interface SeedRow {
+        slug: string;
+        name: string;
+        category: string;
+        authType: string;
+        icon: string;
+      }
+
+      const readSeedRows = (): SeedRow[] => {
+        const fs = jest.requireActual<typeof import('fs')>('fs');
+        const path = jest.requireActual<typeof import('path')>('path');
+        const dir = path.join(__dirname, '..', '..', 'prisma', 'migrations');
+        const files = [
+          '20261218090000_mkulima_phase4_app_builder_integrations',
+          '20261218140000_mkulima_expanded_integrations_catalog',
+        ];
+        const rows: SeedRow[] = [];
+        for (const f of files) {
+          const sql = fs.readFileSync(
+            path.join(dir, f, 'migration.sql'),
+            'utf8',
+          );
+          const insert = sql.slice(
+            sql.indexOf('INSERT INTO "mk_integrations"'),
+          );
+          const re =
+            /^\s*\('([^']+)', '([^']+)', '([^']+)', '([^']+)', '([^']*)', '([^']+)'/gm;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(insert)) !== null) {
+            rows.push({
+              slug: m[1],
+              name: m[2],
+              category: m[3],
+              authType: m[4],
+              icon: m[6],
+            });
+          }
+        }
+        return rows;
+      };
+
+      const seedExpandedCatalog = () => {
+        integrationsMap.clear();
+        for (const row of readSeedRows()) {
+          const id = uuid();
+          integrationsMap.set(id, {
+            id,
+            slug: row.slug,
+            name: row.name,
+            category: row.category,
+            auth_type: row.authType,
+            description: `${row.name} integration`,
+            icon: row.icon,
+            scopes_json: ['read'],
+            sensitive_actions_json: [],
+            is_enabled: true,
+          });
+        }
+      };
+
+      it('seeds 53 unique built-in integrations across 8 categories and keeps the original 9', () => {
+        const rows = readSeedRows();
+        const slugs = rows.map((r) => r.slug);
+        expect(new Set(slugs).size).toBe(slugs.length);
+        expect(rows).toHaveLength(53);
+        for (const original of [
+          'google-drive',
+          'gmail',
+          'google-calendar',
+          'github',
+          'shopify',
+          'notion',
+          'slack',
+          'custom-api',
+          'mcp-server',
+        ]) {
+          expect(slugs).toContain(original);
+        }
+        const byCategory: Record<string, number> = {};
+        for (const r of rows) {
+          byCategory[r.category] = (byCategory[r.category] ?? 0) + 1;
+        }
+        expect(byCategory).toEqual({
+          communication: 11,
+          social: 6,
+          productivity: 12,
+          storage: 4,
+          commerce: 6,
+          crm: 2,
+          design: 2,
+          developer: 10,
+        });
+      });
+
+      it('defines a real OAuth 2.0 spec for every oauth2 integration and none for api_key ones', () => {
+        const rows = readSeedRows();
+        const oauthRows = rows.filter((r) => r.authType === 'oauth2');
+        expect(oauthRows).toHaveLength(39);
+        for (const r of oauthRows) {
+          const spec = OAUTH_PROVIDER_SPECS[r.slug];
+          expect(spec).toBeDefined();
+          expect(spec.authorizeUrl).toMatch(/^https:\/\//);
+          expect(spec.tokenUrl).toMatch(/^https:\/\//);
+          expect(spec.clientIdEnv).toMatch(
+            /^MKULIMA_OAUTH_[A-Z0-9]+_CLIENT_ID$/,
+          );
+          expect(spec.clientSecretEnv).toBe(
+            spec.clientIdEnv.replace(/_CLIENT_ID$/, '_CLIENT_SECRET'),
+          );
+        }
+        for (const r of rows.filter((r) => r.authType !== 'oauth2')) {
+          expect(OAUTH_PROVIDER_SPECS[r.slug]).toBeUndefined();
+        }
+        expect(Object.keys(OAUTH_PROVIDER_SPECS).sort()).toEqual(
+          oauthRows.map((r) => r.slug).sort(),
+        );
+      });
+
+      it('shares OAuth client env vars across Google, Microsoft, Meta, and Atlassian apps', () => {
+        const envOf = (slug: string) => OAUTH_PROVIDER_SPECS[slug]?.clientIdEnv;
+        for (const s of [
+          'google-drive',
+          'gmail',
+          'google-calendar',
+          'google-sheets',
+          'google-docs',
+          'youtube',
+        ]) {
+          expect(envOf(s)).toBe('MKULIMA_OAUTH_GOOGLE_CLIENT_ID');
+        }
+        for (const s of ['outlook', 'microsoft-teams', 'onedrive']) {
+          expect(envOf(s)).toBe('MKULIMA_OAUTH_MICROSOFT_CLIENT_ID');
+        }
+        for (const s of ['facebook', 'instagram', 'whatsapp-business']) {
+          expect(envOf(s)).toBe('MKULIMA_OAUTH_META_CLIENT_ID');
+        }
+        for (const s of ['jira', 'confluence']) {
+          expect(envOf(s)).toBe('MKULIMA_OAUTH_ATLASSIAN_CLIENT_ID');
+        }
+        expect(envOf('x-twitter')).toBe('MKULIMA_OAUTH_X_CLIENT_ID');
+      });
+
+      it('resolves well-known default API base URLs and flags account-specific providers', () => {
+        const expected: Record<string, string> = {
+          stripe: 'https://api.stripe.com/v1',
+          paystack: 'https://api.paystack.co',
+          telegram: 'https://api.telegram.org',
+          render: 'https://api.render.com/v1',
+          cloudflare: 'https://api.cloudflare.com/client/v4',
+          twilio: 'https://api.twilio.com/2010-04-01',
+          sendgrid: 'https://api.sendgrid.com/v3',
+          vercel: 'https://api.vercel.com',
+          trello: 'https://api.trello.com/1',
+          supabase: 'https://api.supabase.com/v1',
+          'google-sheets': 'https://sheets.googleapis.com/v4',
+          outlook: 'https://graph.microsoft.com/v1.0',
+          facebook: 'https://graph.facebook.com/v21.0',
+        };
+        for (const [slug, base] of Object.entries(expected)) {
+          expect(getDefaultApiBaseUrl(slug)).toBe(base);
+          expect(integrationRequiresBaseUrl(slug)).toBe(false);
+        }
+        for (const slug of [
+          'shopify',
+          'woocommerce',
+          'mailchimp',
+          'salesforce',
+          'zapier-webhooks',
+          'custom-api',
+          'mcp-server',
+        ]) {
+          expect(integrationRequiresBaseUrl(slug)).toBe(true);
+          expect(getDefaultApiBaseUrl(slug)).toBeUndefined();
+        }
+        // Every built-in provider is either defaulted or explicitly asks for a URL
+        for (const r of readSeedRows()) {
+          expect(
+            Boolean(getDefaultApiBaseUrl(r.slug)) ||
+              integrationRequiresBaseUrl(r.slug),
+          ).toBe(true);
+        }
+      });
+
+      it('lists the expanded catalog with endpoint metadata and OAuth availability', async () => {
+        seedExpandedCatalog();
+        const svc = new MkulimaIntegrationService(
+          mockPrisma as PrismaService,
+          createConfig({
+            MKULIMA_OAUTH_MICROSOFT_CLIENT_ID: 'ms-id',
+            MKULIMA_OAUTH_MICROSOFT_CLIENT_SECRET: 'ms-secret',
+          }),
+          encryption,
+        );
+        const catalog = await svc.listIntegrations();
+        expect(catalog.integrations).toHaveLength(53);
+        const outlook = catalog.integrations.find((i) => i.slug === 'outlook');
+        expect(outlook?.oauth_configured).toBe(true);
+        expect(outlook?.default_api_base_url).toBe(
+          'https://graph.microsoft.com/v1.0',
+        );
+        const teams = catalog.integrations.find(
+          (i) => i.slug === 'microsoft-teams',
+        );
+        expect(teams?.oauth_configured).toBe(true);
+        const stripe = catalog.integrations.find((i) => i.slug === 'stripe');
+        expect(stripe?.oauth_configured).toBe(false);
+        expect(stripe?.supports_api_key).toBe(true);
+        const woo = catalog.integrations.find((i) => i.slug === 'woocommerce');
+        expect(woo?.auth_type).toBe('api_key');
+        expect(woo?.requires_base_url).toBe(true);
+        expect(woo?.base_url_hint).toContain('wp-json/wc/v3');
+        const render = catalog.integrations.find((i) => i.slug === 'render');
+        expect(render?.default_api_base_url).toBe('https://api.render.com/v1');
+        expect(render?.requires_base_url).toBe(false);
+      });
+
+      it('connects API-key providers without a base URL using the well-known default and encrypts the key', async () => {
+        seedExpandedCatalog();
+        const svc = new MkulimaIntegrationService(
+          mockPrisma as PrismaService,
+          createConfig(),
+          encryption,
+        );
+        const cases: Array<[string, string]> = [
+          ['stripe', 'https://api.stripe.com/v1'],
+          ['paystack', 'https://api.paystack.co'],
+          ['telegram', 'https://api.telegram.org'],
+          ['render', 'https://api.render.com/v1'],
+          ['cloudflare', 'https://api.cloudflare.com/client/v4'],
+          ['twilio', 'https://api.twilio.com/2010-04-01'],
+          ['sendgrid', 'https://api.sendgrid.com/v3'],
+        ];
+        for (const [slug, base] of cases) {
+          const res = await svc.connectIntegration(USER_A, slug, {
+            api_key: `secret_${slug}_key_123456`,
+          });
+          expect(res.connection.status).toBe('connected');
+          expect(res.connection.base_url).toBe(base);
+          expect(JSON.stringify(res)).not.toContain(
+            `secret_${slug}_key_123456`,
+          );
+          const stored = tokensMap.get(res.connection.id);
+          expect(encryption.decrypt(stored.encrypted_api_key)).toBe(
+            `secret_${slug}_key_123456`,
+          );
+        }
+
+        // OAuth providers also accept a personal access token and get their default base
+        const gh = await svc.connectIntegration(USER_A, 'gitlab', {
+          access_token: 'glpat_personal_token_123',
+        });
+        expect(gh.connection.base_url).toBe('https://gitlab.com/api/v4');
+      });
+
+      it('lets users override the base URL and requires one for store/account-specific providers', async () => {
+        seedExpandedCatalog();
+        const svc = new MkulimaIntegrationService(
+          mockPrisma as PrismaService,
+          createConfig(),
+          encryption,
+        );
+        const custom = await svc.connectIntegration(USER_A, 'gitlab', {
+          api_key: 'glpat_self_hosted_token',
+          base_url: 'https://gitlab.example.org/api/v4/',
+        });
+        expect(custom.connection.base_url).toBe(
+          'https://gitlab.example.org/api/v4',
+        );
+
+        await expect(
+          svc.connectIntegration(USER_A, 'woocommerce', {
+            api_key: 'ck_consumer_key:cs_secret',
+          }),
+        ).rejects.toThrow(BadRequestException);
+        const woo = await svc.connectIntegration(USER_A, 'woocommerce', {
+          api_key: 'ck_consumer_key:cs_secret',
+          base_url: 'https://shop.example.co.ke/wp-json/wc/v3',
+        });
+        expect(woo.connection.base_url).toBe(
+          'https://shop.example.co.ke/wp-json/wc/v3',
+        );
+        await expect(
+          svc.connectIntegration(USER_A, 'zapier-webhooks', {
+            api_key: 'hook_secret_value',
+            base_url: 'https://192.168.0.5/hook',
+          }),
+        ).rejects.toThrow(BadRequestException);
+
+        // API-key providers must include a credential
+        await expect(
+          svc.connectIntegration(USER_A, 'render', {}),
+        ).rejects.toThrow(BadRequestException);
+      });
+
+      it('starts OAuth for a newly added provider when its client credentials are configured', async () => {
+        seedExpandedCatalog();
+        const svc = new MkulimaIntegrationService(
+          mockPrisma as PrismaService,
+          createConfig({
+            MKULIMA_OAUTH_MICROSOFT_CLIENT_ID: 'ms-client',
+            MKULIMA_OAUTH_MICROSOFT_CLIENT_SECRET: 'ms-secret',
+          }),
+          encryption,
+        );
+        const res = await svc.connectIntegration(USER_A, 'onedrive', {});
+        expect(res.connection.status).toBe('pending_oauth');
+        expect(res.oauth_url).toContain(
+          'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?',
+        );
+        expect(res.oauth_url).toContain('client_id=ms-client');
+        const stored = Array.from(connectionsMap.values()).find(
+          (c) => c.id === res.connection.id,
+        );
+        expect(stored.base_url).toBe('https://graph.microsoft.com/v1.0');
+
+        // Unconfigured OAuth provider returns a clear API-key fallback error
+        await expect(
+          svc.connectIntegration(USER_A, 'dropbox', {}),
+        ).rejects.toThrow(BadRequestException);
+      });
     });
   });
 });
